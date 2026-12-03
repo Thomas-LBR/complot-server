@@ -12,7 +12,7 @@ test('Kit only commits after response and public animation cannot reveal his dra
  const r=room(),[p,q]=r.players;q.character=data.CHARACTERS.find(c=>c.name==='Kit Carlson');b.command(r,p,'end');assert.equal(r.pending.type,'kit');const ids=r.pending.cards.map(c=>c.id),reject=ids[1];assert.equal(q.hand.length,0);
  assert.throws(()=>b.command(r,q,'respond',{cardId:'forged'}));assert.equal(q.hand.length,0);
  b.command(r,q,'respond',{cardId:reject});assert.deepEqual(q.hand.map(c=>c.id).sort(),ids.filter(id=>id!==reject).sort());assert.equal(r.deck.at(-1).id,reject);
- const events=b.snapshot(r,p).room.visuals;assert.deepEqual(events,b.snapshot(r,q).room.visuals);for(const id of ids)assert(!JSON.stringify(events).includes(id));assert(events.some(e=>e.kind==='return'));
+ const events=b.snapshot(r,p).room.visuals;assert.deepEqual(events,b.snapshot(r,q).room.visuals);for(const id of ids)assert(!events.some(e=>Object.values(e).includes(id)));assert(events.some(e=>e.kind==='return'));
  assert(events.every(e=>Object.keys(e).sort().join(',')==='actorId,at,cardType,count,id,kind,targetId'));
 });
 test('collective attacks target each responder in order, prison and draws have public cues',()=>{

@@ -120,8 +120,8 @@ function attachBang(io){const ns=io.of('/bang'),rooms=new Map(),sessions=new Map
  let last=0;s.on('command',(packet={})=>{try{need(Date.now()-last>=80,'Un instant…');last=Date.now();const {event,data={}}=packet;need(typeof event==='string'&&data&&typeof data==='object','Commande invalide.');const ctx=context();if(event==='create'||event==='join'){need(!ctx,'Quittez votre salle actuelle.');const name=String(data.name||'').trim().slice(0,20);need(name,'Choisissez un nom.');if(event==='create'){need(rooms.size<300,'Le serveur est complet.');let code;do{code=randomBytes(3).toString('hex').slice(0,5).toUpperCase();}while(rooms.has(code));const r=createRoom(code);rooms.set(code,r);enter(r,name);}else{const r=rooms.get(String(data.code||'').trim().toUpperCase());need(r&&r.phase==='waiting','Salle introuvable ou partie déjà commencée.');need(r.players.length<7,'La salle est complète.');need(!r.players.some(p=>p.name.toLowerCase()===name.toLowerCase()),'Ce nom est déjà pris.');enter(r,name);}return;}
  need(ctx,'Rejoignez une salle.');const {r,p}=ctx;
  if(event==='leave'){sessions.delete(p.token);leave(r,p);session=null;s.emit('left');if(!r.players.some(q=>q.connected)){r.players.forEach(q=>sessions.delete(q.token));rooms.delete(r.code);}else publish(r);return;}
- if(event==='remove'){const q=byId(r,data.id);need(r.hostId===p.id&&q&&!q.connected,'Seul l’hôte peut retirer un joueur déconnecté.');sessions.delete(q.token);leave(r,q);publish(r);return;}
- if(event!=='sync')command(r,p,event,data);publish(r);
+ if(event==='remove'){const q=byId(r,data.id);need(r.hostId===p.id&&q&&q.id!==p.id,'Seul l’hôte peut retirer un autre joueur.');sessions.delete(q.token);ns.to(q.socketId).emit('left');q.socketId=null;leave(r,q);publish(r);return;}
+ if(event==='rematch'&&r.hostId===p.id&&r.phase==='finished')r.players=r.players.filter(q=>sessions.has(q.token));if(event!=='sync')command(r,p,event,data);publish(r);
  }catch(e){s.emit('errorMessage',e.message);}});
  s.on('disconnect',()=>{const ctx=context();if(ctx){ctx.p.connected=false;if(ctx.r.hostId===ctx.p.id)ctx.r.hostId=ctx.r.players.find(p=>p.connected)?.id||ctx.p.id;publish(ctx.r);}});
  });

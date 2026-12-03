@@ -382,8 +382,8 @@ function createGameServer() {
     }, true);
     handle('removeDisconnected', (r, p, d) => {
       const other = player(r, d.id);
-      need(r.host === p.id && other && !other.connected && other.id !== p.id, 'Seul un joueur déconnecté peut être retiré par l’hôte.');
-      sessions.delete(other.token); log(r, `${other.username} quitte la table.`); remove(r, other);
+      need(r.host === p.id && other && other.id !== p.id, 'Seul l’hôte peut retirer un autre joueur.');
+      sessions.delete(other.token); io.to(other.socketId).emit('leftRoom'); other.socketId = null; other.connected = false; log(r, `${other.username} quitte la table.`); remove(r, other);
     }, true);
     handle('leaveRoom', (r, p) => {
       sessions.delete(p.token); p.connected = false; log(r, `${p.username} quitte la table.`);
