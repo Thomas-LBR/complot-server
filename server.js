@@ -1,3 +1,4 @@
+const {normalizeSkin,changeSkin}=require('./skins');
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -36,7 +37,7 @@ function createGameServer() {
   };
   // Only public information is ever included in the visual timeline.
   const publicPlayers = r => r.players.map(p => ({
-    id: p.id, username: p.username, coins: p.coins, connected: p.connected,
+    id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: p.connected,
     ready: p.ready, alive: live(p), influenceCount: count(p), drafted: p.drafted,
     wins: p.wins, eliminatedAt: p.eliminatedAt,
     revealedInfluences: p.cards.filter(c => c.revealed).map(c => ({ role: c.role, revealed: true })),
@@ -72,7 +73,7 @@ function createGameServer() {
         eligibleIds: responders(r, a),
       } : null,
       players: r.players.map(p => ({
-        id: p.id, username: p.username, coins: p.coins, connected: p.connected,
+        id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: p.connected,
         ready: p.ready, alive: live(p), influenceCount: count(p),
         drafted: p.drafted, wins: p.wins, eliminatedAt: p.eliminatedAt,
         revealedInfluences: p.cards.filter(c => c.revealed).map(c => ({ ...c })),
@@ -228,8 +229,8 @@ function createGameServer() {
       return r && p && p.socketId === socket.id ? { r, p } : null;
     };
     socket.on('sync', () => { const ctx = context(); if (ctx) publish(ctx.r); });
-    function enter(r, username) {
-      const p = { id: randomUUID(), token: randomBytes(32).toString('hex'), socketId: socket.id, username, connected: true, ready: !r.players.length, cards: [], coins: 0, drafted: false, wins: 0, eliminatedAt: null };
+    function enter(r, username, skin) {
+      const p = { id: randomUUID(), token: randomBytes(32).toString('hex'), socketId: socket.id, username, skin: normalizeSkin(skin), connected: true, ready: !r.players.length, cards: [], coins: 0, drafted: false, wins: 0, eliminatedAt: null };
       r.players.push(p); if (!r.host) r.host = p.id;
       session = { code: r.code, id: p.id }; sessions.set(p.token, session);
       socket.emit('session', { token: p.token }); publish(r);
@@ -251,7 +252,7 @@ function createGameServer() {
       if (!username) return error('Choisissez un pseudo.');
       let code; do { code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase(); } while (rooms.has(code));
       const r = { code, host: null, players: [], deck: [], phase: 'waiting', variant: 'Ambassadeur', current: 0, turn: 0, round: 0, pending: null, winnerId: null, history: [], sequence: 0 };
-      rooms.set(code, r); enter(r, username);
+      rooms.set(code, r); enter(r, username, data?.skin);
     });
     socket.on('joinRoom', data => {
       if (context()) return error('Vous êtes déjà dans une salle.');
@@ -262,8 +263,9 @@ function createGameServer() {
       if (r.players.length >= 8) return error('La salle est complète (8 joueurs).');
       if (!username) return error('Choisissez un pseudo.');
       if (r.players.some(p => p.username.toLowerCase() === username.toLowerCase())) return error('Ce pseudo est déjà utilisé dans la salle.');
-      enter(r, username);
+      enter(r, username, data?.skin);
     });
+    handle('setSkin', (r,p,d) => changeSkin(r,p,d.skin), true);
     handle('setReady', (r, p) => { need(r.phase === 'waiting', 'La partie a commencé.'); p.ready = !p.ready; }, true);
     handle('setVariant', (r, p, d) => {
       need(r.host === p.id && r.phase === 'waiting', 'Seul l’hôte règle la partie.');
