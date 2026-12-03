@@ -38,3 +38,6 @@ test('full games conserve all 80 cards and terminate under scripted legal play',
  }assert.equal(r.phase,'finished','game must finish without deadlock');
  }
 });
+
+test('seven players: BANG targets the exact supplied id from every seat',()=>{for(let i=0;i<7;i++)for(let j=0;j<7;j++){if(i===j)continue;const r=game(7),p=r.players[i],q=r.players[j];r.activeId=p.id;p.equipment.push(card('winchester'));play(r,p,give(p,'bang'),q);assert.equal(r.pending.targetId,q.id);assert.equal(r.pending.actorId,p.id);}});
+test('seven players: Panic steals a random hand card or chosen equipment, ignoring weapons',()=>{const r=game(7),[p,q,t]=r.players;const loot=[give(q,'beer'),give(q,'missed')];play(r,p,give(p,'panic'),q,{zone:'hand'});assert.equal(q.hand.length,1);assert.equal(p.hand.filter(c=>loot.some(x=>x.id===c.id)).length,1);p.equipment.push(card('winchester'));give(t,'beer');assert.throws(()=>play(r,p,give(p,'panic'),t,{zone:'hand'}),/distance/);q.equipment.push(card('mustang'));assert.throws(()=>play(r,p,give(p,'panic'),q,{zone:'hand'}),/distance/);p.equipment.push(card('scope'));const mustang=q.equipment[0];play(r,p,give(p,'panic'),q,{zone:'equipment',targetCardId:mustang.id});assert(p.hand.some(c=>c.id===mustang.id));assert.equal(q.equipment.length,0);assert.equal(b.snapshot(r,p).room.players[1].distance,1);});
