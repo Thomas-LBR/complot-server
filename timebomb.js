@@ -1,3 +1,4 @@
+const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const { randomInt, randomBytes, randomUUID } = require('crypto');
 const COLORS = ['yellow', 'blue', 'red', 'pink', 'green', 'orange'];
@@ -24,7 +25,7 @@ function command(r,p,event,d={}) {
  if(event==='ready'){need(r.phase==='waiting','La partie a déjà commencé.');p.ready=!p.ready;return;}
  if(event==='settings'){need(p.id===r.hostId&&r.phase==='waiting','Réglages réservés à l’hôte avant la partie.');need(['base','evolution'].includes(d.mode),'Mode invalide.');need(r.players.some(q=>q.id===d.firstId),'Premier joueur invalide.');r.mode=d.mode;r.firstId=d.firstId;return;}
  if(event==='start'||event==='rematch'){start(r,p);return;}
- need(r.phase==='playing','Aucune partie en cours.');need(r.players.every(q=>q.connected),'La partie attend la reconnexion d’un joueur.');
+ need(r.phase==='playing','Aucune partie en cours.');
  if(event==='choose'){
    const a=r.pending;need(a&&a.actorId===p.id,'Ce choix ne vous appartient pas.');need(a.options.includes(d.color),'Couleur indisponible.');
    if(a.type==='protect'){r.protected.push(d.color);log(r,p.name+' désamorce la bombe '+LABELS[d.color].toLowerCase()+'.');}
@@ -44,12 +45,26 @@ function command(r,p,event,d={}) {
  }
  advance(r);
 }
-function snapshot(r,p){return {myId:p.id,role:p.role,composition:['safe',...COLORS].map(type=>({type,count:p.cards.filter(c=>c.type===type).length})).filter(c=>c.count),room:{code:r.code,hostId:r.hostId,phase:r.phase,mode:r.mode,firstId:r.firstId,round:r.round,cuts:r.cuts,limit:r.limit,activeId:r.activeId,forcedId:r.forcedId,colors:r.colors,revealed:r.revealed,protected:r.protected,pending:r.pending,history:r.history,winner:r.winner,reason:r.reason,paused:r.phase==='playing'&&r.players.some(q=>!q.connected),players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),ready:q.ready,connected:q.connected,role:r.phase==='finished'?q.role:null,cards:q.cards.map(c=>({id:c.id}))}))}};}
+function snapshot(r,p){return {myId:p.id,role:p.role,composition:['safe',...COLORS].map(type=>({type,count:p.cards.filter(c=>c.type===type).length})).filter(c=>c.count),room:{code:r.code,hostId:r.hostId,phase:r.phase,mode:r.mode,firstId:r.firstId,round:r.round,cuts:r.cuts,limit:r.limit,activeId:r.activeId,forcedId:r.forcedId,colors:r.colors,revealed:r.revealed,protected:r.protected,pending:r.pending,history:r.history,winner:r.winner,reason:r.reason,paused:false,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),ready:q.ready,connected:present(q),role:r.phase==='finished'?q.role:null,cards:q.cards.map(c=>({id:c.id}))}))}};}
 function leave(r,p){if(r.phase==='playing')finish(r,null,p.name+' a quitté : la partie est interrompue, sans vainqueur.');r.players=r.players.filter(q=>q!==p);if(r.hostId===p.id)r.hostId=r.players.find(q=>q.connected)?.id||r.players[0]?.id||null;}
-function attachTimebomb(io){const ns=io.of('/timebomb'),rooms=new Map(),sessions=new Map();
- const publish=r=>{for(const p of r.players)if(p.connected)ns.to(p.socketId).emit('state',snapshot(r,p));};
+function advanceAbsent(r, away) {
+  if (r.phase !== 'playing') return false;
+  const p = r.players.find(q=>q.id===(r.pending?.actorId||r.activeId));
+  if (!away(p)) return false;
+  if (r.pending) command(r,p,'choose',{color:r.pending.options[0]});
+  else {
+    const next = r.players.find(q=>present(q)&&r.players.some(t=>t.cards.length&&(r.forcedId?t.id===r.forcedId:t!==q)));
+    if (!next) return false;
+    r.activeId=next.id;
+    log(r,p.name+' est en veille : '+next.name+' reçoit la pince.');
+  }
+  return true;
+}
+function attachTimebomb(io, reconnectGraceMs){const ns=io.of('/timebomb'),rooms=new Map(),sessions=new Map();
+ const publish=r=>{departures.advance(r);for(const p of r.players)if(p.connected)ns.to(p.socketId).emit('state',snapshot(r,p));};
+ const departures = createDisconnectHandler({ server:io.httpServer, rooms, publish, graceMs:reconnectGraceMs, advance:advanceAbsent });
  ns.on('connection',s=>{let session=sessions.get(s.handshake.auth?.token);const context=()=>{const r=session&&rooms.get(session.code),p=r?.players.find(q=>q.id===session.id);return p&&p.socketId===s.id?{r,p}:null;};
- if(session){const r=rooms.get(session.code),p=r?.players.find(q=>q.id===session.id);if(p){const old=ns.sockets.get(p.socketId);p.socketId=s.id;p.connected=true;old?.disconnect(true);s.emit('session',p.token);publish(r);}else{session=null;s.emit('expired');}}else if(s.handshake.auth?.token)s.emit('expired');
+ if(session){const r=rooms.get(session.code),p=r?.players.find(q=>q.id===session.id);if(p){departures.cancel(p);const old=ns.sockets.get(p.socketId);p.socketId=s.id;p.connected=true;old?.disconnect(true);s.emit('session',p.token);publish(r);}else{session=null;s.emit('expired');}}else if(s.handshake.auth?.token)s.emit('expired');
  let last=0;s.on('command',(packet={})=>{try{need(Date.now()-last>=80,'Un instant…');last=Date.now();need(packet&&typeof packet==='object','Commande invalide.');const {event,data={}}=packet;need(typeof event==='string'&&data&&typeof data==='object','Commande invalide.');const ctx=context();
  if(event==='create'||event==='join'){need(!ctx,'Quittez votre salle actuelle.');const name=String(data.name||'').trim().slice(0,20);need(name,'Choisissez un nom.');let r;if(event==='create'){need(rooms.size<300,'Le serveur est complet.');let code;do{code=randomBytes(3).toString('hex').slice(0,5).toUpperCase();}while(rooms.has(code));r=createRoom(code);rooms.set(code,r);}else{r=rooms.get(String(data.code||'').trim().toUpperCase());need(r&&r.phase==='waiting','Salle introuvable ou partie déjà commencée.');need(r.players.length<6,'Salle complète.');need(!r.players.some(p=>p.name.toLowerCase()===name.toLowerCase()),'Ce nom est déjà pris.');}const p=addPlayer(r,name);p.skin=normalizeSkin(data.skin);p.socketId=s.id;session={code:r.code,id:p.id};sessions.set(p.token,session);s.emit('session',p.token);publish(r);return;}
  need(ctx,'Rejoignez une salle.');const {r,p}=ctx;if(event==='skin'){changeSkin(r,p,data.skin);publish(r);return;}
@@ -58,7 +73,7 @@ function attachTimebomb(io){const ns=io.of('/timebomb'),rooms=new Map(),sessions
  if(event==='abort'){need(p.id===r.hostId&&r.phase==='playing','Action réservée à l’hôte pendant la partie.');finish(r,null,'L’hôte a interrompu la partie, sans vainqueur.');publish(r);return;}
  if(event!=='sync')command(r,p,event,data);publish(r);
  }catch(e){s.emit('errorMessage',e.message);}});
- s.on('disconnect',()=>{const ctx=context();if(ctx){ctx.p.connected=false;if(ctx.r.hostId===ctx.p.id)ctx.r.hostId=ctx.r.players.find(p=>p.connected)?.id||ctx.p.id;publish(ctx.r);}});
+ s.on('presence',away=>{const ctx=context();if(ctx)departures.presence(ctx,away);});s.on('disconnect',()=>{const ctx=context();if(ctx)departures.disconnect(ctx);});
  });
  const timer=setInterval(()=>{for(const r of rooms.values()){if(r.players.some(p=>p.connected))r.emptySince=null;else if(!r.emptySince)r.emptySince=Date.now();else if(Date.now()-r.emptySince>3600000){r.players.forEach(p=>sessions.delete(p.token));rooms.delete(r.code);}}},60000);timer.unref();io.httpServer?.on('close',()=>clearInterval(timer));return {rooms,sessions};
 }

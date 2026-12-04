@@ -18,6 +18,6 @@ for(const mode of ['classic','duo'])test(`Codenames ${mode}: room creation, priv
   const color=mode==='duo'?'green':internal.team,index=internal.keys[internal.team].indexOf(color);await send(agent,'guess',{index});
   for(const s of clients)assert.equal(s.state.room.board[index].revealed,color);
   await sleep(80);const error=wait(agent,'errorMessage');agent.emit('command',{event:'guess',data:{index},revision});assert.match(await error,/table a changé/);assert.equal(internal.guesses,1);
-  const id=agent.state.myId,token=agent.token;agent.disconnect();await sleep(30);assert.equal(spy.state.room.paused,true);const restored=await connect(token);await sleep(30);assert.equal(restored.state.myId,id);assert.equal(restored.state.room.paused,false);assert.equal(restored.state.room.board[index].revealed,color);
+  const id=agent.state.myId,token=agent.token;agent.disconnect();await sleep(30);assert.equal(spy.state.room.paused,mode==='duo');const restored=await connect(token);await sleep(30);assert.equal(restored.state.myId,id);assert.equal(restored.state.room.paused,false);assert.equal(restored.state.room.board[index].revealed,color);
  }finally{clients.forEach(s=>s.disconnect());await host.close();}
 });

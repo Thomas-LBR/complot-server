@@ -1,3 +1,4 @@
+const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const {randomInt,randomBytes,randomUUID}=require('crypto');
 const {CHARACTERS,CARDS,RANGE,makeDeck}=require('./bang-data');
@@ -98,7 +99,7 @@ function command(r,p,event,d={}){
  if(event==='ready'){need(r.phase==='waiting','La partie a commencé.');p.ready=!p.ready;return;}
  if(event==='start'){need(r.hostId===p.id&&r.phase==='waiting','Seul l’hôte lance la partie.');start(r);return;}
  if(event==='rematch'){need(r.hostId===p.id&&r.phase==='finished','Seul l’hôte relance après la fin.');r.phase='waiting';r.pending=null;r.players.forEach(q=>{q.ready=q.id===r.hostId;q.hand=[];q.equipment=[];q.role=null;q.character=null;q.hp=0;q.alive=true;});return;}
- need(r.phase==='playing'&&p.alive,'Vous ne pouvez pas agir.');need(living(r).every(q=>q.connected),'Partie en pause : un joueur se reconnecte.');
+ need(r.phase==='playing'&&p.alive,'Vous ne pouvez pas agir.');
  if(event==='play')play(r,p,d);
  else if(event==='respond')respond(r,p,d);
  else if(event==='end'){need(r.activeId===p.id&&!r.pending&&r.stage==='play','Attendez la résolution.');if(p.hand.length>p.hp){r.stage='discard';log(r,p.name+' doit défausser '+(p.hand.length-p.hp)+' carte(s).');}else next(r);}
@@ -107,16 +108,41 @@ function command(r,p,event,d={}){
  else throw new Error('Action inconnue.');
 }
 function snapshot(r,p){const a=r.pending;let pending=null;if(a){pending={type:a.type,kind:a.kind,targetId:a.targetId,actorId:a.actorId,remaining:a.remaining,needed:a.type==='dying'?1-byId(r,a.targetId).hp:undefined,barrelUsed:a.barrelUsed};if(['market','check'].includes(a.type)||(a.type==='kit'&&a.targetId===p.id))pending.cards=a.cards;if(a.type==='check')pending.kind=a.context.kind;}
- return {myId:p.id,hand:p.hand,role:p.role,room:{code:r.code,hostId:r.hostId,phase:r.phase,stage:r.stage,activeId:r.activeId,turn:r.turn,bangs:r.bangs||0,paused:r.phase==='playing'&&living(r).some(q=>!q.connected),winner:r.winner,gameId:r.gameId,visuals:r.visuals||[],deckCount:r.deck.length,discardTop:r.discard.at(-1)||null,pending,history:r.history,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),connected:q.connected,ready:q.ready,alive:q.alive,hp:q.hp,maxHp:q.maxHp,character:q.character,handCount:q.hand.length,equipment:q.equipment,range:range(q),distance:q.id===p.id?0:distance(r,p,q),role:q.role==='Shérif'||!q.alive||r.phase==='finished'?q.role:null}))}};
+ return {myId:p.id,hand:p.hand,role:p.role,room:{code:r.code,hostId:r.hostId,phase:r.phase,stage:r.stage,activeId:r.activeId,turn:r.turn,bangs:r.bangs||0,paused:false,winner:r.winner,gameId:r.gameId,visuals:r.visuals||[],deckCount:r.deck.length,discardTop:r.discard.at(-1)||null,pending,history:r.history,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),connected:present(q),ready:q.ready,alive:q.alive,hp:q.hp,maxHp:q.maxHp,character:q.character,handCount:q.hand.length,equipment:q.equipment,range:range(q),distance:q.id===p.id?0:distance(r,p,q),role:q.role==='Shérif'||!q.alive||r.phase==='finished'?q.role:null}))}};
 }
 function leave(r,p){p.connected=false;if(r.phase==='waiting'||r.phase==='finished'){r.players=r.players.filter(q=>q!==p);}else if(p.alive){
  const a=r.pending;if(a?.type==='attack'&&a.kind==='duel'&&a.actorId===p.id)r.pending=null;if(a?.targetId===p.id){if(a.type==='kit'||a.type==='check')r.discard.push(...a.cards);if(a.type==='market'){a.order=a.order.filter(id=>id!==p.id&&byId(r,id)?.alive);if(a.order.length)a.targetId=a.order[0];else{r.discard.push(...a.cards);r.pending=null;}}else r.pending=null;}
  eliminate(r,p,null);advance(r);
  }if(r.hostId===p.id)r.hostId=r.players.find(q=>q.connected)?.id||r.players[0]?.id;}
-function attachBang(io){const ns=io.of('/bang'),rooms=new Map(),sessions=new Map();
- const publish=r=>{suzy(r);for(const p of r.players)if(p.connected)ns.to(p.socketId).emit('state',snapshot(r,p));};
+function advanceAbsent(r, away) {
+  if (r.phase !== 'playing' || !living(r).some(present)) return false;
+  const a = r.pending;
+  const p = a ? byId(r,a.targetId) : active(r);
+  if (!away(p)) return false;
+  if (a) {
+    const first = a.cards?.[0];
+    const defenses = p.hand.filter(c => a.kind==='duel'||a.kind==='indians' ? isBang(p,c) : isMissed(p,c));
+    const beers = p.hand.filter(c=>c.type==='beer').slice(0,1-p.hp);
+    const response = {
+      attack: defenses.length ? {cardId:defenses[0].id} : {choice:'take'},
+      dying: beers.length >= 1-p.hp && living(r).length>2 ? {cardIds:beers.map(c=>c.id)} : {choice:'giveup'},
+      check: {cardId:first?.id}, kit: {cardId:first?.id}, market: {cardId:first?.id}, drawChoice: {choice:'deck'},
+    }[a.type];
+    if (!response) return false;
+    respond(r,p,response);
+  } else {
+    log(r,p.name+' est en veille : fin de son tour.');
+    const excess = Math.max(0,p.hand.length-p.hp);
+    if (excess) r.discard.push(...p.hand.splice(p.hand.length-excess));
+    next(r);
+  }
+  return true;
+}
+function attachBang(io, reconnectGraceMs){const ns=io.of('/bang'),rooms=new Map(),sessions=new Map();
+ const publish=r=>{departures.advance(r);suzy(r);for(const p of r.players)if(p.connected)ns.to(p.socketId).emit('state',snapshot(r,p));};
+ const departures = createDisconnectHandler({ server:io.httpServer, rooms, publish, graceMs:reconnectGraceMs, advance:advanceAbsent });
  ns.on('connection',s=>{let session=sessions.get(s.handshake.auth?.token);const context=()=>{const r=session&&rooms.get(session.code),p=r&&byId(r,session.id);return p&&p.socketId===s.id?{r,p}:null;};
- if(session){const r=rooms.get(session.code),p=r&&byId(r,session.id);if(p){const old=ns.sockets.get(p.socketId);p.socketId=s.id;p.connected=true;if(old)old.disconnect(true);s.emit('session',p.token);publish(r);}else{session=null;s.emit('expired');}}else if(s.handshake.auth?.token)s.emit('expired');
+ if(session){const r=rooms.get(session.code),p=r&&byId(r,session.id);if(p){departures.cancel(p);const old=ns.sockets.get(p.socketId);p.socketId=s.id;p.connected=true;if(old)old.disconnect(true);s.emit('session',p.token);publish(r);}else{session=null;s.emit('expired');}}else if(s.handshake.auth?.token)s.emit('expired');
  const enter=(r,name,skin)=>{const p=addPlayer(r,name);p.skin=normalizeSkin(skin);p.socketId=s.id;session={code:r.code,id:p.id};sessions.set(p.token,session);s.emit('session',p.token);publish(r);};
  let last=0;s.on('command',(packet={})=>{try{need(Date.now()-last>=80,'Un instant…');last=Date.now();const {event,data={}}=packet;need(typeof event==='string'&&data&&typeof data==='object','Commande invalide.');const ctx=context();if(event==='create'||event==='join'){need(!ctx,'Quittez votre salle actuelle.');const name=String(data.name||'').trim().slice(0,20);need(name,'Choisissez un nom.');if(event==='create'){need(rooms.size<300,'Le serveur est complet.');let code;do{code=randomBytes(3).toString('hex').slice(0,5).toUpperCase();}while(rooms.has(code));const r=createRoom(code);rooms.set(code,r);enter(r,name,data.skin);}else{const r=rooms.get(String(data.code||'').trim().toUpperCase());need(r&&r.phase==='waiting','Salle introuvable ou partie déjà commencée.');need(r.players.length<7,'La salle est complète.');need(!r.players.some(p=>p.name.toLowerCase()===name.toLowerCase()),'Ce nom est déjà pris.');enter(r,name,data.skin);}return;}
  need(ctx,'Rejoignez une salle.');const {r,p}=ctx;if(event==='skin'){changeSkin(r,p,data.skin);publish(r);return;}
@@ -124,7 +150,7 @@ function attachBang(io){const ns=io.of('/bang'),rooms=new Map(),sessions=new Map
  if(event==='remove'){const q=byId(r,data.id);need(r.hostId===p.id&&q&&q.id!==p.id,'Seul l’hôte peut retirer un autre joueur.');sessions.delete(q.token);ns.to(q.socketId).emit('left');q.socketId=null;leave(r,q);publish(r);return;}
  if(event==='rematch'&&r.hostId===p.id&&r.phase==='finished')r.players=r.players.filter(q=>sessions.has(q.token));if(event!=='sync')command(r,p,event,data);publish(r);
  }catch(e){s.emit('errorMessage',e.message);}});
- s.on('disconnect',()=>{const ctx=context();if(ctx){ctx.p.connected=false;if(ctx.r.hostId===ctx.p.id)ctx.r.hostId=ctx.r.players.find(p=>p.connected)?.id||ctx.p.id;publish(ctx.r);}});
+ s.on('presence',away=>{const ctx=context();if(ctx)departures.presence(ctx,away);});s.on('disconnect',()=>{const ctx=context();if(ctx)departures.disconnect(ctx);});
  });
  const timer=setInterval(()=>{for(const r of rooms.values()){if(r.players.some(p=>p.connected))r.emptySince=null;else if(!r.emptySince)r.emptySince=Date.now();else if(Date.now()-r.emptySince>3600000){r.players.forEach(p=>sessions.delete(p.token));rooms.delete(r.code);}}},60000);timer.unref();io.httpServer?.on('close',()=>clearInterval(timer));return {rooms,sessions};
 }

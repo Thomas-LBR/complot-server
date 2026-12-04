@@ -10,7 +10,7 @@ test('Time Bomb isolates state, rejects forged cuts, reconnects and broadcasts c
  for(const s of clients){assert(s.state.role);assert(s.state.room.players.every(p=>p.role===null&&p.token===undefined&&p.cards.every(c=>c.type===undefined)));}assert.equal(host.rooms.size,0);assert.equal(host.bang.rooms.size,0);
  await sleep(90);const error=wait(clients[2],'errorMessage');clients[2].emit('command',{event:'cut',data:{targetId:first.state.myId,cardId:first.state.room.players[0].cards[0].id}});await error;assert.equal(first.state.room.revealed.length,0);
  const victim=first.state.room.players[1];await send(first,'cut',{targetId:victim.id,cardId:victim.cards[0].id});await sleep(20);for(const s of clients)assert.deepEqual(s.state.room.revealed,first.state.room.revealed);
- const token=first.token,id=first.state.myId;first.disconnect();await sleep(30);assert(clients[1].state.room.paused);const restored=await connect(token);await sleep(30);assert.equal(restored.state.myId,id);assert.equal(restored.state.room.paused,false);
+ const token=first.token,id=first.state.myId;first.disconnect();await sleep(30);assert.equal(clients[1].state.room.paused,false);const restored=await connect(token);await sleep(30);assert.equal(restored.state.myId,id);assert.equal(restored.state.room.paused,false);
  await send(restored,'leave');await sleep(20);assert.equal(clients[1].state.room.phase,'finished');assert.equal(clients[1].state.room.winner,null);
  }finally{clients.forEach(s=>s.disconnect());await host.close();}
 });

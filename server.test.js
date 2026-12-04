@@ -130,11 +130,11 @@ test('Inquisiteur exchange draws only one card', async t => {
   const f = await fixture(t, 3, 'Inquisiteur'); await f.send(f.clients[0], 'act', { type: 'exchange' }); await f.resolve();
   assert.equal(f.clients[0].state.exchangeOptions.drawnCards.length, 1);
 });
-test('reload restores identity, hand, pending reveal and pauses while disconnected', async t => {
+test('reload restores identity, hand, pending reveal during a brief disconnection', async t => {
   const f = await fixture(t), { clients: c, send, room: r } = f;
   f.p(0).coins = 7; await send(c[0], 'act', { type: 'coup', targetId: f.p(1).id, targetRole: f.p(1).cards[1].role });
   const token = c[1].token, id = f.p(1).id, cards = JSON.stringify(f.p(1).cards); c[1].socket.disconnect(); await wait(() => !f.p(1).connected);
-  await send(c[0], 'act', { type: 'income' }); assert.match(c[0].error, /pause/);
+  await send(c[0], 'act', { type: 'income' }); assert.match(c[0].error, /tour/); assert.equal(c[0].state.room.paused, false);
   const resumed = await f.connect(token); await wait(() => resumed.state);
   assert.equal(resumed.state.myId, id); assert.equal(JSON.stringify(resumed.state.myCards), cards); assert.equal(resumed.state.mustReveal.reason, 'coup');
   await send(resumed, 'reveal', { index: 1 }); assert.equal(r.pending, null);

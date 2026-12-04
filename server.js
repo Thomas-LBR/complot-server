@@ -1,3 +1,4 @@
+const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const express = require('express');
 const http = require('http');
@@ -6,16 +7,16 @@ const { randomBytes, randomUUID, randomInt } = require('crypto');
 const cors = require('cors');
 
 // The server owns every rule and sends each player only their own secret cards.
-function createGameServer() {
+function createGameServer({ reconnectGraceMs } = {}) {
   const app = express();
   app.use(cors());
   const server = http.createServer(app);
   const io = new Server(server, { cors: { origin: '*' } });
-  const bang = require('./bang').attachBang(io);
-  const timebomb = require('./timebomb').attachTimebomb(io);
-  const chateau = require('./chateau').attachChateau(io);
-  const codenames = require('./codenames').attachCodenames(io);
-  const undercover = require('./undercover').attachUndercover(io);
+  const bang = require('./bang').attachBang(io, reconnectGraceMs);
+  const timebomb = require('./timebomb').attachTimebomb(io, reconnectGraceMs);
+  const chateau = require('./chateau').attachChateau(io, reconnectGraceMs);
+  const codenames = require('./codenames').attachCodenames(io, reconnectGraceMs);
+  const undercover = require('./undercover').attachUndercover(io, reconnectGraceMs);
   const rooms = new Map();
   const sessions = new Map();
   const baseRoles = ['Duchesse', 'Assassin', 'Capitaine', 'Comtesse'];
@@ -37,7 +38,7 @@ function createGameServer() {
   };
   // Only public information is ever included in the visual timeline.
   const publicPlayers = r => r.players.map(p => ({
-    id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: p.connected,
+    id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: present(p),
     ready: p.ready, alive: live(p), influenceCount: count(p), drafted: p.drafted,
     wins: p.wins, eliminatedAt: p.eliminatedAt,
     revealedInfluences: p.cards.filter(c => c.revealed).map(c => ({ role: c.role, revealed: true })),
@@ -63,7 +64,7 @@ function createGameServer() {
       currentPlayerIndex: r.current, turn: r.turn, round: r.round,
       visualEvents: r.visualEvents || [],
       deckCount: r.deck.length, winnerId: r.winnerId, history: r.history,
-      paused: ['playing', 'drafting'].includes(r.phase) && r.players.some(p => !p.connected && (r.phase === 'drafting' || live(p))),
+      paused: false,
       pendingAction: a ? {
         id: a.id, type: a.type, actorId: a.actorId, targetId: a.targetId || null,
         claimedRole: a.claimedRole || null, stage: a.stage,
@@ -73,7 +74,7 @@ function createGameServer() {
         eligibleIds: responders(r, a),
       } : null,
       players: r.players.map(p => ({
-        id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: p.connected,
+        id: p.id, username: p.username, skin: normalizeSkin(p.skin), coins: p.coins, connected: present(p),
         ready: p.ready, alive: live(p), influenceCount: count(p),
         drafted: p.drafted, wins: p.wins, eliminatedAt: p.eliminatedAt,
         revealedInfluences: p.cards.filter(c => c.revealed).map(c => ({ ...c })),
@@ -81,6 +82,7 @@ function createGameServer() {
     };
   }
   function publish(r) {
+    departures.advance(r);
     const room = publicRoom(r);
     for (const p of r.players) {
       if (!p.connected) continue;
@@ -210,6 +212,40 @@ function createGameServer() {
     if (!r.players.some(q => sessions.has(q.token))) rooms.delete(r.code);
   }
 
+  function advanceAbsent(r, away) {
+    if (r.phase === 'drafting') {
+      const p = r.players.find(p => !p.drafted && away(p));
+      if (!p) return false;
+      p.cards.push(card(roles(r)[randomInt(roles(r).length)]));
+      p.drafted = true;
+      if (r.players.every(p => p.drafted)) r.phase = 'playing';
+      return true;
+    }
+    if (r.phase !== 'playing' || !r.players.some(p => live(p) && present(p))) return false;
+    const a = r.pending;
+    if (!a) {
+      const p = r.players[r.current];
+      if (!away(p)) return false;
+      log(r, p.username + ' passe son tour (en veille).');
+      finish(r);
+    } else if (['challengeAction','challengeBlock','blockWindow'].includes(a.stage)) {
+      const skipped = responders(r,a).filter(id => !a.passes.has(id) && away(player(r,id)));
+      if (!skipped.length) return false;
+      skipped.forEach(id => a.passes.add(id));
+      advanceResponses(r);
+    } else if (a.stage === 'awaitingReveal' && away(player(r,a.awaitingId))) {
+      const p = player(r,a.awaitingId);
+      const index = p.cards.findIndex(c => !c.revealed && (!a.revealRole || c.role === a.revealRole));
+      if (index < 0) return false;
+      reveal(r,p,index); afterReveal(r);
+    } else if (a.stage === 'exchange' && away(player(r,a.actorId))) {
+      r.deck.push(...a.drawn); shuffle(r.deck); finish(r);
+    } else if ((a.stage === 'inspectChoose' && away(player(r,a.targetId))) || (a.stage === 'inspectDecision' && away(player(r,a.actorId)))) {
+      finish(r);
+    } else return false;
+    return true;
+  }
+  const departures = createDisconnectHandler({ server, rooms, publish, hostKey:'host', graceMs:reconnectGraceMs, advance:advanceAbsent });
   app.get('/health', (_, res) => res.json({ ok: true, rooms: rooms.size }));
   io.on('connection', socket => {
     let session = sessions.get(socket.handshake.auth?.sessionToken);
@@ -217,6 +253,7 @@ function createGameServer() {
     if (session) {
       const r = rooms.get(session.code), p = r && player(r, session.id);
       if (p) {
+        departures.cancel(p);
         const previous = io.sockets.sockets.get(p.socketId);
         p.socketId = socket.id; p.connected = true;
         if (previous && previous.id !== socket.id) previous.disconnect(true);
@@ -228,6 +265,7 @@ function createGameServer() {
       const r = session && rooms.get(session.code), p = r && player(r, session.id);
       return r && p && p.socketId === socket.id ? { r, p } : null;
     };
+    socket.on('presence', away => { const ctx = context(); if (ctx) departures.presence(ctx, away); });
     socket.on('sync', () => { const ctx = context(); if (ctx) publish(ctx.r); });
     function enter(r, username, skin) {
       const p = { id: randomUUID(), token: randomBytes(32).toString('hex'), socketId: socket.id, username, skin: normalizeSkin(skin), connected: true, ready: !r.players.length, cards: [], coins: 0, drafted: false, wins: 0, eliminatedAt: null };
@@ -239,8 +277,7 @@ function createGameServer() {
       socket.on(event, (data = {}) => {
         const ctx = context(); if (!ctx) return error('Rejoignez d’abord une salle.');
         const { r, p } = ctx;
-        if (!allowPaused && publicRoom(r).paused) return error('Partie en pause : un joueur se reconnecte.');
-        try { fn(r, p, data && typeof data === 'object' ? data : {}); publish(r); }
+          try { fn(r, p, data && typeof data === 'object' ? data : {}); publish(r); }
         catch (e) { error(e.message || 'Action impossible.'); }
       });
     }
@@ -393,9 +430,7 @@ function createGameServer() {
     }, true);
     socket.on('disconnect', () => {
       const ctx = context(); if (!ctx) return;
-      ctx.p.connected = false;
-      if (ctx.r.host === ctx.p.id) ctx.r.host = ctx.r.players.find(p => p.connected)?.id || ctx.p.id;
-      publish(ctx.r);
+      departures.disconnect(ctx);
     });
   });
   // Abandoned rooms are retained for one hour, allowing accidental reloads to recover.
