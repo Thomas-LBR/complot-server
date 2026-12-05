@@ -69,9 +69,10 @@ function command(room, player, event, data) {
     room.target=data.id; room.stage='choice'; return;
   }
   if (event === 'vote' && room.stage === 'choice') {
+    need(player.id !== room.reader, 'Le lecteur ne participe pas à la révélation.');
     need(typeof data.drink === 'boolean' && !(player.id in room.votes), 'Votre choix est déjà enregistré.');
     room.votes[player.id]=data.drink;
-    if (room.players.every(p => room.votes[p.id] === true)) room.stage='public';
+    if (room.players.every(p => p.id === room.reader || room.votes[p.id] === true)) room.stage='public';
     return;
   }
   throw Error('Action indisponible.');
@@ -82,7 +83,7 @@ function snapshot(r,p) {
   const mayRead = r.phase==='playing' && (p.id===r.reader || r.stage==='public' || (p.id===r.target && r.votes[p.id]===true));
   return {myId:p.id, question:mayRead?r.question:null, choice:r.votes[p.id]??null,
     room:{code:r.code,hostId:r.hostId,revision:r.revision,phase:r.phase,stage:r.stage,round:r.round,reader:r.reader,target:r.target,
-      answers:Object.keys(r.votes).length,players:r.players.map(q=>({id:q.id,name:q.name,skin:q.skin,connected:present(q),ready:q.ready}))}};
+      answers:Object.keys(r.votes).length,eligibleVoters:r.players.filter(q=>q.id!==r.reader).length,players:r.players.map(q=>({id:q.id,name:q.name,skin:q.skin,connected:present(q),ready:q.ready}))}};
 }
 function attachShot(io,graceMs) {
   return attachSecretGame(io,graceMs,{namespace:'/shot',createRoom,addPlayer,finish,advanceAbsent,snapshot,command});

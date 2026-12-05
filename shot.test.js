@@ -14,18 +14,21 @@ test('only the reader then the consenting target can receive the actual question
   assert.throws(()=>command(room,target,'pick',{id:reader.id}));
   assert.throws(()=>command(room,reader,'pick',{id:reader.id}));
   command(room,reader,'pick',{id:target.id});
-  for(const p of rest){command(room,p,'vote',{drink:true});assert.equal(snapshot(room,p).question,null);}
+  for (const drink of [true,false]) assert.throws(()=>command(room,reader,'vote',{drink}), /lecteur/);
+  assert.equal(snapshot(room,reader).room.eligibleVoters,3);
+  assert.equal(snapshot(room,reader).room.answers,0);
   assert.equal(snapshot(room,target).question,null);
   command(room,target,'vote',{drink:true});
   assert.equal(snapshot(room,target).question,room.question);
-  command(room,reader,'vote',{drink:true});
+  for (const p of rest) assert.equal(snapshot(room,p).question,null);
+  for (const p of rest) command(room,p,'vote',{drink:true});
   for(const p of room.players)assert.equal(snapshot(room,p).question,room.question);
 });
 test('passing keeps the card private and the next round clears permissions and rotates the reader',()=>{
   const {room,reader,others:[target,...rest]}=fixture();
   command(room,reader,'pick',{id:target.id});
   command(room,target,'vote',{drink:false});
-  for(const p of [reader,...rest])command(room,p,'vote',{drink:true});
+  for(const p of rest)command(room,p,'vote',{drink:true});
   assert.equal(snapshot(room,target).question,null);
   assert.throws(()=>command(room,target,'vote',{drink:true}));
   const old=room.question;
@@ -62,10 +65,8 @@ test('three sockets can join and confirm on the same revision without leaking th
     assert.equal(target.state.question,null);assert.equal(witness.state.question,null);
     await send(reader,'pick',{id:target.state.myId});
     await until(()=>clients.every(c=>c.state.room.stage==='choice'));
-    await send(target,'vote',{drink:true,round:1});
-    assert.equal(target.state.question,reader.state.question);assert.equal(witness.state.question,null);
     await delay(100);
-    for(const c of [reader,witness])c.socket.emit('command',{event:'vote',revision:target.state.room.revision,data:{round:1,drink:true}});
+    for(const c of [target,witness])c.socket.emit('command',{event:'vote',revision:target.state.room.revision,data:{round:1,drink:true}});
     await until(()=>clients.every(c=>c.state.room.stage==='public'));
     assert(clients.every(c=>c.state.question===reader.state.question));
   }finally{clients.forEach(c=>c.socket.disconnect());await server.close();}
