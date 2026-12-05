@@ -16,6 +16,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   const timebomb = require('./timebomb').attachTimebomb(io, reconnectGraceMs);
   const chateau = require('./chateau').attachChateau(io, reconnectGraceMs);
   const codenames = require('./codenames').attachCodenames(io, reconnectGraceMs);
+  const shot = require('./shot').attachShot(io, reconnectGraceMs);
   const undercover = require('./undercover').attachUndercover(io, reconnectGraceMs);
   const rooms = new Map();
   const sessions = new Map();
@@ -445,7 +446,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   }, 60000);
   cleanup.unref();
   server.on('close', () => clearInterval(cleanup));
-  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, close: () => new Promise(resolve => io.close(resolve)) };
+  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, shot, close: () => new Promise(resolve => io.close(resolve)) };
 }
 
 if (require.main === module) {
