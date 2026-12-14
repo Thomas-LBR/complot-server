@@ -37,8 +37,8 @@ function attachGroupSwitch(io, games) {
         if (typeof reply !== 'function') return;
         const room = typeof request?.code === 'string' && source.rooms.get(request.code);
         const player = room?.players?.find(p => p.socketId === socket.id && p.connected);
-        if (!player || player.id !== (room.hostId ?? room.host) || room.phase !== 'finished') {
-          return reply({ error: 'Seul l’hôte peut changer de jeu après la partie.' });
+        if (!player || player.id !== (room.hostId ?? room.host) || !(room.phase === 'waiting' || room.phase === 'finished')) {
+          return reply({ error: 'Seul l’hôte peut changer de jeu depuis le salon ou après la partie.' });
         }
 
         const nextGame = request.game;
@@ -67,6 +67,8 @@ function attachGroupSwitch(io, games) {
           return { previous, next, destination: { game: nextGame, code, token: next.token } };
         });
 
+        // Close the old lobby to new joins while existing sessions can still follow the group.
+        room.phase = 'finished';
         target.rooms.set(code, nextRoom);
         for (const { next } of moves) target.sessions.set(next.token, { code, id: next.id });
         for (const { previous, next, destination } of moves) {

@@ -5,7 +5,7 @@ const { io } = require('socket.io-client');
 const { createGameServer } = require('./server');
 const { normalizeSkin } = require('./skins');
 
-test('only the host can move a finished group, including an offline player', { timeout: 10000 }, async t => {
+test('the host can move the group from a lobby or finished game, including offline players', { timeout: 10000 }, async t => {
   const app = createGameServer();
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
@@ -47,8 +47,9 @@ test('only the host can move a finished group, including an offline player', { t
   absent.disconnect();
 
   const switchTo = (socket, code, game) => socket.timeout(1500).emitWithAck('switchGame', { code, game });
+  source.phase = 'playing';
   assert.match((await switchTo(host, code, 'shot')).error, /après la partie/);
-  source.phase = 'finished';
+  source.phase = 'waiting';
   assert.match((await switchTo(guest, code, 'shot')).error, /Seul l’hôte/);
   assert.ok((await switchTo(host, code, 'constructor')).error);
   assert.equal(app.shot.rooms.size, 0);
@@ -62,6 +63,13 @@ test('only the host can move a finished group, including an offline player', { t
   assert.notEqual(first.token, second.token);
   assert.ok((await switchTo(host, code, 'shot')).error);
   assert.equal(app.shot.rooms.size, 1);
+  const lateGuest = client('complot');
+  const lateConnection = once(lateGuest, 'connect');
+  lateGuest.connect();
+  await lateConnection;
+  const closedLobby = once(lateGuest, 'errorMessage');
+  lateGuest.emit('joinRoom', { roomCode: code, username: 'Charlie' });
+  assert.match((await closedLobby)[0], /déjà commencé/);
 
   const newHost = client('shot', first.token);
   const newGuest = client('shot', second.token);
