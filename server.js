@@ -20,6 +20,13 @@ function createGameServer({ reconnectGraceMs } = {}) {
   const undercover = require('./undercover').attachUndercover(io, reconnectGraceMs);
   const rooms = new Map();
   const sessions = new Map();
+  const createRoom = code => ({ code, host: null, players: [], deck: [], phase: 'waiting', variant: 'Ambassadeur', current: 0, turn: 0, round: 0, pending: null, winnerId: null, history: [], sequence: 0 });
+  const addPlayer = (r, username) => {
+    const p = { id: randomUUID(), token: randomBytes(32).toString('hex'), username, connected: true, ready: !r.players.length, cards: [], coins: 0, drafted: false, wins: 0, eliminatedAt: null };
+    r.players.push(p);
+    if (!r.host) r.host = p.id;
+    return p;
+  };
   const baseRoles = ['Duchesse', 'Assassin', 'Capitaine', 'Comtesse'];
   const live = p => p.cards.some(c => !c.revealed);
   const count = p => p.cards.filter(c => !c.revealed).length;
@@ -269,8 +276,8 @@ function createGameServer({ reconnectGraceMs } = {}) {
     socket.on('presence', away => { const ctx = context(); if (ctx) departures.presence(ctx, away); });
     socket.on('sync', () => { const ctx = context(); if (ctx) publish(ctx.r); });
     function enter(r, username, skin) {
-      const p = { id: randomUUID(), token: randomBytes(32).toString('hex'), socketId: socket.id, username, skin: normalizeSkin(skin), connected: true, ready: !r.players.length, cards: [], coins: 0, drafted: false, wins: 0, eliminatedAt: null };
-      r.players.push(p); if (!r.host) r.host = p.id;
+      const p = addPlayer(r, username);
+      p.socketId = socket.id; p.skin = normalizeSkin(skin);
       session = { code: r.code, id: p.id }; sessions.set(p.token, session);
       socket.emit('session', { token: p.token }); publish(r);
     }
@@ -289,7 +296,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
       const username = name(typeof data === 'string' ? data : data?.username);
       if (!username) return error('Choisissez un pseudo.');
       let code; do { code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase(); } while (rooms.has(code));
-      const r = { code, host: null, players: [], deck: [], phase: 'waiting', variant: 'Ambassadeur', current: 0, turn: 0, round: 0, pending: null, winnerId: null, history: [], sequence: 0 };
+      const r = createRoom(code);
       rooms.set(code, r); enter(r, username, data?.skin);
     });
     socket.on('joinRoom', data => {
@@ -434,6 +441,13 @@ function createGameServer({ reconnectGraceMs } = {}) {
       departures.disconnect(ctx);
     });
   });
+  const gameAdapters = { complot: { rooms, sessions, createRoom, addPlayer } };
+  for (const [id, adapter] of Object.entries({ bang, timebomb, chateau, codenames, shot, undercover })) {
+    const { createRoom, addPlayer } = require('./' + id);
+    gameAdapters[id] = { ...adapter, createRoom, addPlayer };
+  }
+  require('./group-switch').attachGroupSwitch(io, gameAdapters);
+
   // Abandoned rooms are retained for one hour, allowing accidental reloads to recover.
   const cleanup = setInterval(() => {
     for (const r of rooms.values()) {
