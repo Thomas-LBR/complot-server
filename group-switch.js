@@ -2,7 +2,7 @@ const { randomBytes } = require('node:crypto');
 const { normalizeSkin } = require('./skins');
 
 const capacity = {
-  complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
+  skyjo: 8, complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
 };
 
 function attachGroupSwitch(io, games) {
