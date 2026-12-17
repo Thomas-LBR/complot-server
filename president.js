@@ -52,6 +52,7 @@ function deal(room) {
   room.history = [];
   room.current = nextSeat(room, room.dealer, () => true);
   room.phase = 'playing';
+  room.cut = null;
   room.round++;
   if (sameTable) {
     exchange(previous[0], previous.at(-1), 2);
@@ -96,25 +97,45 @@ function command(room, player, event, data = {}) {
     deal(room);
     return;
   }
-  need(room.phase === 'playing' && room.current === player.id, 'Ce n’est pas ton tour.');
+  need(room.phase === 'playing' && (room.current === player.id || event === 'cut'), 'Ce n’est pas ton tour.');
   if (event === 'pass') {
     need(room.pile, 'Ouvre la série avec une carte ou un groupe.');
     room.passed.push(player.id);
     log(room, player.name + ' passe.');
   } else {
     const ids = data.cards;
-    need(event === 'play' && Array.isArray(ids) && ids.length >= 1 && ids.length <= 4 && new Set(ids).size === ids.length,
+    need((event === 'play' || event === 'cut') && Array.isArray(ids) && ids.length >= 1 && ids.length <= 4 && new Set(ids).size === ids.length,
       'Choisis de une à quatre cartes.');
     const cards = ids.map(id => player.hand.find(c => c.id === id));
     const rank = cards[0]?.rank;
     need(cards.every(c => c && c.rank === rank), 'Choisis des cartes de même valeur dans ta main.');
-    need(!room.pile || (cards.length === room.pile.cards.length && rank > room.pile.cards[0].rank),
-      'Il faut le même nombre de cartes et une valeur supérieure.');
+    const previous = room.pile;
+    const same = previous && rank === previous.cards[0].rank;
+    const run = same ? [...(previous.run || previous.cards), ...cards] : cards;
+    const cutting = same && run.length === 4;
+    if (event === 'cut') need(cutting, 'La coupe doit compléter exactement quatre cartes.');
+    else need(cutting || !previous || (cards.length === previous.cards.length && rank >= previous.cards[0].rank),
+      'Il faut le même nombre de cartes et une valeur égale ou supérieure.');
     player.hand = player.hand.filter(c => !ids.includes(c.id));
-    room.pile = { playerId:player.id, cards };
+    room.pile = { playerId:player.id, cards, run };
     room.passed = [];
     log(room, player.name + ' pose ' + cards.length + ' × ' + ranks[rank] + '.');
     if (!player.hand.length) room.order.push(player.id);
+    if (cutting) {
+      const text = player.name + ' a coupé le jeu !';
+      log(room, text);
+      room.cut = { id:room.seq, text, cards:run };
+      room.pile = null;
+      const remaining = room.players.filter(p => p.hand.length);
+      if (remaining.length === 1) {
+        room.order.push(remaining[0].id);
+        room.phase = 'finished';
+        room.current = null;
+      } else {
+        room.current = player.hand.length ? player.id : nextSeat(room, player.id, p => p.hand.length);
+      }
+      return;
+    }
   }
   advance(room, player);
 }
@@ -135,7 +156,7 @@ function advanceAbsent(room, away) {
 function snapshot(room, player) {
   const { code, hostId, phase, revision, round, order, current, pile, history } = room;
   return { myId:player.id, hand:player.hand, room:{ code, hostId, phase, revision, round, order, current, pile, history,
-    passed:room.passed, players:room.players.map(p => ({id:p.id,name:p.name,skin:normalizeSkin(p.skin),
+    cut:room.cut, passed:room.passed, players:room.players.map(p => ({id:p.id,name:p.name,skin:normalizeSkin(p.skin),
       ready:p.ready,connected:present(p),count:p.hand.length})) } };
 }
 function attachPresident(io, graceMs) {

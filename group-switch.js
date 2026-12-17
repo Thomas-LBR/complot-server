@@ -2,10 +2,33 @@ const { randomBytes } = require('node:crypto');
 const { normalizeSkin } = require('./skins');
 
 const capacity = {
-  president: 8, skyjo: 8, complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
+  salon: 20, president: 8, skyjo: 8, complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
 };
 
 function attachGroupSwitch(io, games) {
+  io.roomCodeTaken = code => Object.values(games).some(game => game.rooms.has(code));
+  // A shared invite can also arrive while the host is configuring a game.
+  io.joinSelectedGame = (socket, data, name) => {
+    const code = String(data.code || '').trim().toUpperCase();
+    if (games.salon.rooms.has(code)) return false;
+    const game = Object.keys(games).find(id => games[id].rooms.has(code));
+    if (!game) return false;
+    const target = games[game];
+    const room = target.rooms.get(code);
+    if (room.phase !== 'waiting') throw Error('Partie en cours. Attends le retour au salon.');
+    if (room.players.length >= capacity[game]) throw Error('Le jeu est complet.');
+    if (room.players.some(p => (p.name ?? p.username).toLowerCase() === name.toLowerCase())) throw Error('Ce pseudo est déjà pris.');
+    if (socket.data.joinedGame) throw Error('Connexion déjà en cours.');
+    const player = target.addPlayer(room, name);
+    player.connected = false;
+    player.skin = normalizeSkin(data.skin);
+    target.sessions.set(player.token, {code, id:player.id});
+    if (typeof room.revision === 'number') room.revision++;
+    socket.data.joinedGame = true;
+    socket.emit('roomMoved', {game, code, token:player.token});
+    return true;
+  };
+
   function destinationFor(player) {
     const destination = player.groupMember?.destination;
     if (!destination || !games[destination.game].sessions.has(destination.token)) return null;
@@ -20,8 +43,8 @@ function attachGroupSwitch(io, games) {
       const session = source.sessions.get(socket.handshake.auth?.[authKey]);
       const room = session && source.rooms.get(session.code);
       const player = room?.players.find(p => p.id === session.id);
-      if (player?.moved) {
-        socket.data.roomMove = destinationFor(player);
+      if (session?.moved || player?.moved) {
+        socket.data.roomMove = destinationFor(session.moved ? session : player);
         delete socket.handshake.auth[authKey];
       }
       next();
@@ -51,11 +74,15 @@ function attachGroupSwitch(io, games) {
         const target = games[nextGame];
         if (target.rooms.size >= 300) return reply({ error: 'Le serveur de ce jeu est complet.' });
 
-        let code;
-        do {
-          code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase();
-        } while (target.rooms.has(code));
+        const persistent = game === 'salon' || nextGame === 'salon' || room.persistent;
+        let code = room.code;
+        if (!persistent) {
+          do { code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase(); }
+          while (io.roomCodeTaken(code));
+        }
+        if (target.rooms.has(code)) return reply({error:'Ce code est déjà utilisé.'});
         const nextRoom = target.createRoom(code);
+        nextRoom.persistent = persistent;
         // Add the host first so the game's normal lobby setup assigns the correct host.
         const members = [player, ...room.players.filter(p => p !== player)];
         const moves = members.map(previous => {
@@ -69,12 +96,25 @@ function attachGroupSwitch(io, games) {
 
         // Close the old lobby to new joins while existing sessions can still follow the group.
         room.phase = 'finished';
+        if (persistent) source.rooms.delete(room.code);
         target.rooms.set(code, nextRoom);
         for (const { next } of moves) target.sessions.set(next.token, { code, id: next.id });
         for (const { previous, next, destination } of moves) {
           const socketId = previous.socketId;
           previous.groupMember = next.groupMember;
           next.groupMember.destination = destination;
+          if (persistent) {
+            // Keep a single forwarding token per player and namespace for sleeping devices.
+            const member = next.groupMember;
+            member.aliases ||= new Map();
+            const old = member.aliases.get(game);
+            if (old && socketId) source.sessions.delete(old);
+            member.aliases.set(game, previous.token);
+            source.sessions.set(previous.token, {moved:true, groupMember:member});
+            const token = previous.token;
+            const expiry = setTimeout(() => source.sessions.delete(token), 3600000);
+            expiry.unref();
+          }
           previous.moved = true;
           previous.connected = false;
           previous.socketId = null;

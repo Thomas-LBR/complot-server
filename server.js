@@ -18,6 +18,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   const timebomb = require('./timebomb').attachTimebomb(io, reconnectGraceMs);
   const chateau = require('./chateau').attachChateau(io, reconnectGraceMs);
   const codenames = require('./codenames').attachCodenames(io, reconnectGraceMs);
+  const salon = require('./salon').attachSalon(io, reconnectGraceMs);
   const president = require('./president').attachPresident(io, reconnectGraceMs);
   const skyjo = require('./skyjo').attachSkyjo(io, reconnectGraceMs);
   const shot = require('./shot').attachShot(io, reconnectGraceMs);
@@ -299,7 +300,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
       if (context()) return error('Quittez votre salle avant d’en créer une autre.');
       const username = name(typeof data === 'string' ? data : data?.username);
       if (!username) return error('Choisissez un pseudo.');
-      let code; do { code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase(); } while (rooms.has(code));
+      let code; do { code = randomBytes(3).toString('hex').slice(0, 5).toUpperCase(); } while (io.roomCodeTaken(code));
       const r = createRoom(code);
       rooms.set(code, r); enter(r, username, data?.skin);
     });
@@ -446,7 +447,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
     });
   });
   const gameAdapters = { complot: { rooms, sessions, createRoom, addPlayer } };
-  for (const [id, adapter] of Object.entries({ bang, timebomb, chateau, codenames, shot, undercover, skyjo, president })) {
+  for (const [id, adapter] of Object.entries({ bang, timebomb, chateau, codenames, shot, undercover, skyjo, president, salon })) {
     const { createRoom, addPlayer } = require('./' + id);
     gameAdapters[id] = { ...adapter, createRoom, addPlayer };
   }
@@ -464,7 +465,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   }, 60000);
   cleanup.unref();
   server.on('close', () => clearInterval(cleanup));
-  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, shot, skyjo, president, close: () => new Promise(resolve => io.close(resolve)) };
+  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, shot, skyjo, president, salon, close: () => new Promise(resolve => io.close(resolve)) };
 }
 
 if (require.main === module) {
