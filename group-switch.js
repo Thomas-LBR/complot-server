@@ -83,6 +83,16 @@ function attachGroupSwitch(io, games) {
         if (target.rooms.has(code)) return reply({error:'Ce code est déjà utilisé.'});
         const nextRoom = target.createRoom(code);
         nextRoom.persistent = persistent;
+        // Keep only completed public results when the group changes games.
+        const presidentArchive = game === 'president'
+          ? { history:room.roundHistory, series:room.series }
+          : room.presidentArchive;
+        if (persistent && presidentArchive) {
+          if (nextGame === 'president') {
+            nextRoom.roundHistory = presidentArchive.history;
+            nextRoom.series = presidentArchive.series+1;
+          } else nextRoom.presidentArchive = presidentArchive;
+        }
         // Add the host first so the game's normal lobby setup assigns the correct host.
         const members = [player, ...room.players.filter(p => p !== player)];
         const moves = members.map(previous => {

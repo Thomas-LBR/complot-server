@@ -103,12 +103,60 @@ test('paires égales, carré immédiat et coupe après passage forcé',()=>{
 });
 
 test('le passage forcé ne bloque pas une fin de pli et le passage classique est conservé',()=>{
-  const r=fixture([[1],[1,8],[4,9],[5,10]]);
-  play(r,0,1); play(r,1,1); pass(r,2); pass(r,3);
+  const r=fixture([[1,7],[1,8],[4,9],[5,10]]);
+  play(r,0,1); play(r,1,1); pass(r,2); pass(r,3); pass(r,0);
   assert.equal(r.pile,null);
   turn(r,1);
   assert.deepEqual(r.passed,[]);
   assert.deepEqual(r.skipped,[]);
+});
+
+test('la dernière carte ordinaire ferme le pli, y compris sur une égalité',()=>{
+  const r=fixture([[1,6],[1],[0,3],[4,5]]);
+  play(r,0,1);
+  play(r,1,1);
+  assert.equal(r.pile,null);
+  assert.equal(r.restriction,null);
+  assert.equal(r.action.kind,'finish');
+  assert.deepEqual(r.order,[r.players[1].id]);
+  turn(r,2);
+  // The next player can open with a lower value or another combination.
+  play(r,2,0);
+  assert.equal(r.pile.cards[0].rank,0);
+});
+
+for(const n of [1,2,3,4]){
+  test('terminer avec '+n+' deux place le joueur dernier et libère la table',()=>{
+    const r=fixture([[...Array(n).fill(12)],[3],[5],[6]]);
+    play(r,0,12,n);
+    assert.equal(r.pile,null);
+    assert.deepEqual(r.penalized,[r.players[0].id]);
+    assert.deepEqual(r.order,[]);
+    assert.equal(r.action.text.includes('pénalité'),true);
+    assert.deepEqual(snapshot(r,r.players[1]).room.penalized,[r.players[0].id]);
+    turn(r,1);
+    play(r,1,3);
+    turn(r,2);
+    play(r,2,5);
+    assert.equal(r.phase,'finished');
+    assert.deepEqual(r.order,[r.players[1].id,r.players[2].id,r.players[3].id,r.players[0].id]);
+  });
+}
+
+test('plusieurs pénalités restent aux dernières places, le premier fautif étant dernier',()=>{
+  const r=fixture([[12],[12],[3],[5]]);
+  play(r,0,12);play(r,1,12);
+  play(r,2,3);
+  assert.equal(r.phase,'finished');
+  assert.deepEqual(r.order,[r.players[2].id,r.players[3].id,r.players[1].id,r.players[0].id]);
+  const host=r.players[0];
+  command(r,host,'rematch');
+  for(const p of r.players)command(r,p,'ready');
+  command(r,host,'start');
+  assert.equal(r.phase,'playing');
+  assert.deepEqual(r.penalized,[]);
+  assert.deepEqual(r.order,[]);
+  assert.ok(r.players.every(p=>p.hand.length===13));
 });
 
 for(const n of [1,2,3]){
