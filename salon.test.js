@@ -45,7 +45,9 @@ test('Égalité, série interrompue, cartes étrangères, doublons, coupe incomp
  p.hand.push({rank:1,id:2});
  for(const cards of [[2],[2,2],[2,3],[2,23],[23]])assert.throws(()=>command(r,p,'cut',{cards}));
  assert.throws(()=>put(r,2,[7,8],'play',2));
- command(r,r.players[2],'play',{cards:[7]});
+ assert.throws(()=>command(r,r.players[2],'play',{cards:[7]}),/ou rien/);
+ command(r,r.players[2],'pass');
+ put(r,3,[9],'play',2);
  assert.equal(r.pile.run.length,1);
  assert.throws(()=>command(r,p,'play',{cards:[2]}));
  r.phase='finished';
