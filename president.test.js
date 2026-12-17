@@ -58,6 +58,37 @@ test('égalités successives puis carré et nouvelle entame',()=>{
   assert.equal(r.order[0],r.players[3].id);
 });
 
+test('un brelan ne peut pas être coupé avec la quatrième carte, même à son tour',()=>{
+  const r=fixture([[2,2,2,5],[2,6,6,6],[9,9,9,10],[11]]);
+  play(r,0,2,3);
+  const handBefore=[...r.players[1].hand];
+  assert.throws(()=>play(r,1,2,1,'cut'),/brelan/);
+  assert.throws(()=>play(r,1,2,1),/même nombre/);
+  assert.deepEqual(r.players[1].hand,handBefore);
+  assert.equal(r.pile.cards.length,3);
+  turn(r,1);
+  play(r,1,6,3);
+  assert.equal(r.pile.cards[0].rank,6);
+  assert.equal(r.pile.cards.length,3);
+  turn(r,2);
+  const offTurn=fixture([[2,2,2,5],[6,6,6],[2,9],[11]]);
+  play(offTurn,0,2,3);
+  assert.throws(()=>play(offTurn,2,2,1,'cut'),/brelan/);
+  assert.equal(offTurn.players[2].hand.length,2);
+  turn(offTurn,1);
+});
+
+test('trois cartes seules successives permettent toujours une coupe hors tour',()=>{
+  const r=fixture([[2,7],[2,8],[2,9],[2,10]]);
+  play(r,0,2); play(r,1,2); play(r,2,2);
+  assert.equal(r.pile.cards.length,1);
+  assert.equal(r.pile.run.length,3);
+  play(r,3,2,1,'cut');
+  assert.equal(r.cut.kind,'square');
+  assert.equal(r.pile,null);
+  turn(r,3);
+});
+
 test('paires égales, carré immédiat et coupe après passage forcé',()=>{
   const r=fixture([[4,4,0],[6,6,0],[6,6,0],[3,0]]);
   play(r,0,4,2); play(r,1,6,2); play(r,2,6,2);

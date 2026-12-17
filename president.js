@@ -151,8 +151,9 @@ function command(room, player, event, data = {}) {
   const same = previous && rank === previous.cards[0].rank;
   const run = same ? [...(previous.run || previous.cards), ...cards] : cards;
   const square = run.length === 4;
-  const completesSquare = same && square;
+  const completesSquare = same && square && previous.cards.length !== 3;
   if (event === 'cut') {
+    need(previous?.cards.length !== 3, 'Un brelan ne peut pas être coupé par une seule carte.');
     need(completesSquare, 'La coupe doit compléter exactement quatre cartes.');
   } else {
     if (room.restriction?.playerId === player.id) {

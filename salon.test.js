@@ -21,7 +21,7 @@ function fixture(){
   prepare(r);
   return r;
 }
-for(const sizes of [[1,3],[2,2],[1,1,2],[1,1,1,1],[3,1]]){
+for(const sizes of [[1,3],[2,2],[1,1,2],[1,1,1,1]]){
  test('Coupe '+sizes.join('+'),()=>{
    const r=fixture();
    let id=0;
@@ -55,9 +55,9 @@ test('Égalité, série interrompue, cartes étrangères, doublons, coupe incomp
 });
 test('Coupe avec la dernière carte, suite puis classement',()=>{
  const r=fixture();
- put(r,0,[0,1,2]);
+ put(r,0,[0,1]);
  r.players[2].hand=[];
- put(r,2,[3],'cut');
+ put(r,2,[2,3],'cut');
  assert.equal(r.current,r.players[3].id);
  r.players[3].hand=[];
  put(r,3,[4,5],'play',3);
