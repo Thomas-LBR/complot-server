@@ -103,3 +103,89 @@ test('the host can move the group from a lobby or finished game, including offli
   const [playerState] = await recoveredState;
   assert.equal(playerState.room.players.find(p => p.id === playerState.myId).username, 'Sam');
 });
+
+const tables = ['tarot','president','skyjo','complot','bang','timebomb','chateau','codenames','undercover','shot'];
+for (const game of [...tables,'duel']) {
+  test(game+' · seul l’hôte peut interrompre et ramener le groupe au salon', {timeout:8000}, async t => {
+    const id = game === 'duel' ? 'complot' : game;
+    const app = createGameServer(), clients = [];
+    app.server.listen(0, '127.0.0.1');
+    await once(app.server,'listening');
+    t.after(async () => { clients.forEach(s => s.disconnect()); await app.close(); });
+    const origin = 'http://127.0.0.1:'+app.server.address().port;
+    async function open(ns,token,expected=ns==='complot'?'gameState':'state') {
+      const s = io(origin+(ns==='complot'?'':'/'+ns), {
+        forceNew:true, transports:['websocket'], autoConnect:false,
+        auth:ns==='complot'?{sessionToken:token}:{token},
+      });
+      clients.push(s);
+      const reply = once(s,expected);
+      s.connect();
+      const [state] = await reply;
+      return {s,state};
+    }
+    const {createRoom,addPlayer} = require('./salon');
+    const code = 'ABC12', lobby = createRoom(code);
+    app.salon.rooms.set(code,lobby);
+    for (let i=0;i<(game==='duel'?2:4);i++) {
+      const p=addPlayer(lobby,'J'+i);
+      p.skin=normalizeSkin({avatar:'ghost',color:'pink'});
+      app.salon.sessions.set(p.token,{code,id:p.id});
+    }
+    const move = (s,game,endMatch=false) => s.timeout(1500).emitWithAck('switchGame',{game,code,endMatch});
+    const group = await Promise.all(lobby.players.map(p=>open('salon',p.token)));
+    const transfers = group.map(({s})=>once(s,'roomMoved'));
+    assert.ok((await move(group[0].s,id)).ok);
+    const tickets = await Promise.all(transfers);
+    const seats = await Promise.all(tickets.map(([m])=>open(id,m.token)));
+    const [{s:host},{s:guest}] = seats;
+    const rooms = id==='complot'?app.rooms:app[id].rooms;
+    const room=rooms.get(code);
+    assert.ok((await move(host,'salon',true)).error);
+    room.players.forEach(p=>{p.ready=true;});
+    const started=once(host,id==='complot'?'gameState':'state');
+    if (id==='complot') host.emit('startGame');
+    else host.emit('command',{event:'start',revision:room.revision});
+    await started;
+    assert.equal(room.phase,game==='duel'?'drafting':'playing');
+    assert.match((await move(guest,'salon',true)).error,/Seul l’hôte/);
+    assert.ok((await move(host,'salon')).error);
+    assert.ok((await move(host,'skyjo',true)).error);
+    assert.ok(!app.salon.rooms.has(code));
+    const victim = game==='bang' && room.players[3].role==='Shérif' ? 2 : 3;
+    const away = victim===3 ? 2 : 3;
+    const removed = game==='complot'||game==='bang';
+    if (removed) {
+      await new Promise(resolve=>setTimeout(resolve,100));
+      const left = once(seats[victim].s,id==='complot'?'leftRoom':'left');
+      const data={id:room.players[victim].id};
+      if (id==='complot') host.emit('removeDisconnected',data);
+      else host.emit('command',{event:'remove',data,revision:room.revision});
+      await left;
+    }
+    if (seats.length>2) {
+      const offline=once(host,id==='complot'?'gameState':'state');
+      seats[away].s.disconnect();
+      await offline;
+    }
+    const returns=[once(host,'roomMoved'),once(guest,'roomMoved')];
+    assert.ok((await move(host,'salon',true)).ok);
+    assert.ok((await move(host,'salon',true)).error);
+    assert.equal(rooms.has(code),false);
+    const [[first],[second]]=await Promise.all(returns);
+    assert.equal(first.game,'salon');
+    assert.equal(second.code,code);
+    assert.notEqual(first.token,second.token);
+    const {state}=await open('salon',first.token);
+    assert.equal(state.room.hostId,state.myId);
+    assert.equal(state.room.phase,'waiting');
+    assert.deepEqual(state.room.players.map(p=>p.name),lobby.players.filter((_,i)=>!removed||i!==victim).map(p=>p.name));
+    assert.deepEqual(state.room.players[0].skin,lobby.players[0].skin);
+    if (seats.length>2) {
+      const redirect=await open(id,tickets[away][0].token,'roomMoved');
+      assert.equal(redirect.state.game,'salon');
+      const back=await open('salon',redirect.state.token);
+      assert.equal(back.state.room.players.find(p=>p.id===back.state.myId).name,'J'+away);
+    }
+  });
+}

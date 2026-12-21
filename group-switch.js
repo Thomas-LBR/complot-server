@@ -60,11 +60,19 @@ function attachGroupSwitch(io, games) {
         if (typeof reply !== 'function') return;
         const room = typeof request?.code === 'string' && source.rooms.get(request.code);
         const player = room?.players?.find(p => p.socketId === socket.id && p.connected);
-        if (!player || player.id !== (room.hostId ?? room.host) || !(room.phase === 'waiting' || room.phase === 'finished')) {
+        if (!player || player.id !== (room.hostId ?? room.host)) {
+          return reply({ error: 'Seul l’hôte peut arrêter la partie ou changer de jeu.' });
+        }
+        const nextGame = request.game;
+        // Ending a live match is an explicit return to the shared lobby only.
+        if (request.endMatch === true) {
+          if (game === 'salon' || nextGame !== 'salon' || !['playing', 'drafting'].includes(room.phase)) {
+            return reply({ error: 'Impossible d’arrêter cette partie. Vérifie la table.' });
+          }
+        } else if (room.phase !== 'waiting' && room.phase !== 'finished') {
           return reply({ error: 'Seul l’hôte peut changer de jeu depuis le salon ou après la partie.' });
         }
 
-        const nextGame = request.game;
         if (typeof nextGame !== 'string' || nextGame === game || !Object.hasOwn(games, nextGame)) {
           return reply({ error: 'Choisis un autre jeu.' });
         }
@@ -94,7 +102,8 @@ function attachGroupSwitch(io, games) {
           } else nextRoom.presidentArchive = presidentArchive;
         }
         // Add the host first so the game's normal lobby setup assigns the correct host.
-        const members = [player, ...room.players.filter(p => p !== player)];
+        // Complot and BANG! retain abandoned seats. Only temporary absences keep a session.
+        const members = [player, ...room.players.filter(p => p !== player && source.sessions.has(p.token))];
         const moves = members.map(previous => {
           const next = target.addPlayer(nextRoom, previous.name ?? previous.username);
           next.skin = normalizeSkin(previous.skin);
