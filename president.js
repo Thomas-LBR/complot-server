@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { randomInt, randomUUID, randomBytes } = require('node:crypto');
 const { normalizeSkin } = require('./skins');
 const { present } = require('./room-disconnect');
@@ -18,7 +19,7 @@ function addPlayer(room, name) {
   return player;
 }
 function log(room, text) {
-  room.history = [...room.history, { id:++room.seq, text }].slice(-30);
+  room.history = [...room.history, matchClock.record(room,{ id:++room.seq, text })].slice(-150);
 }
 function report(room, kind, player, text, cards = []) {
   log(room, text);
@@ -132,13 +133,14 @@ function deal(room, previousOrder = []) {
   room.passed = [];
   clearRestriction(room);
   room.pile = null;
-  room.history = [];
+  if (!previousOrder.length) room.history = [];
   room.current = nextSeat(room, room.dealer, () => true);
   room.phase = 'playing';
   room.stage = 'play';
   room.exchange = null;
   room.cut = null;
   room.round++;
+  if (!previousOrder.length) matchClock.begin(room);
   report(room, 'deal', null, 'Distribution des cartes.');
   if (previousOrder.length) prepareExchange(room,previousOrder);
 }
@@ -159,6 +161,7 @@ function finishIfLast(room) {
       })),
     });
     room.phase = 'finished';
+    log(room, winner ? winner.name+' remporte la manche !' : 'Fin de la manche.');
     room.current = null;
     clearRestriction(room);
     return true;
@@ -328,7 +331,7 @@ function snapshot(room, player) {
   } : null;
   return { myId:player.id, hand:player.hand, exchangeView,
     exchangeResult:room.action?.kind==='exchange'?player.exchangeResult || null:null,
-    room:{ code, hostId, phase, revision, round, order:order.filter(id=>room.players.some(p=>p.id===id)), current, pile, history,
+    room:{ code, hostId, phase, revision, round, order:order.filter(id=>room.players.some(p=>p.id===id)), current, pile, history, clock:matchClock.clock(room),
     stage:room.stage, series:room.series, roundHistory:room.roundHistory, canContinue:canContinue(room),
     exchange:room.exchange ? {id:room.exchange.id,pairs:room.exchange.pairs.map(({highId,lowId,count,selectedIds})=>({highId,lowId,count,confirmed:!!selectedIds}))} : null,
     cut:room.cut, passed:room.passed, skipped:room.skipped, penalized:room.penalized, restriction:room.restriction, action:room.action,

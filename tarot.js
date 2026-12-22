@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const {randomInt, randomUUID, randomBytes} = require('node:crypto');
 const {normalizeSkin} = require('./skins');
 const {present} = require('./room-disconnect');
@@ -20,7 +21,7 @@ function addPlayer(room, name) {
   return player;
 }
 function log(room, text) {
-  room.history.push({id:++room.seq, text});
+  room.history.push(matchClock.record(room,{id:++room.seq, text}));
   if (room.history.length > 60) room.history.shift();
 }
 function next(room, id) {
@@ -101,6 +102,7 @@ function command(room, player, event, data={}) {
       need(room.phase === 'waiting' && room.players.length >= 2 && room.players.length <= 4 &&
         room.players.every(p => p.ready && present(p)), 'Il faut 2 à 4 joueurs prêts et connectés.');
       room.phase = 'playing';
+      matchClock.begin(room);
     } else {
       need(room.phase === 'playing' && room.stage === 'scores', 'Donne suivante indisponible.');
     }
@@ -155,7 +157,7 @@ function snapshot(room, player) {
   const {code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption} = room;
   const blind = size === 1 && phase === 'playing' && stage !== 'scores';
   return {myId:player.id, hand:blind && !player.revealed ? [] : [...player.hand],
-    room:{code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption,
+    room:{clock:matchClock.clock(room),code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption,
       forbidden:forbiddenBid(room),
       players:room.players.map(p => ({
         id:p.id, name:p.name, skin:normalizeSkin(p.skin), ready:p.ready, connected:present(p),

@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const express = require('express');
@@ -47,7 +48,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   const card = role => ({ role, revealed: false });
   const player = (r, id) => r.players.find(p => p.id === id);
   const log = (r, text) => {
-    r.history.push({ id: ++r.sequence, turn: r.turn, text });
+    r.history.push(matchClock.record(r,{ id: ++r.sequence, turn: r.turn, text }));
     r.history = r.history.slice(-100);
   };
   // Only public information is ever included in the visual timeline.
@@ -77,7 +78,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
       code: r.code, host: r.host, phase: r.phase, variant: r.variant,
       currentPlayerIndex: r.current, turn: r.turn, round: r.round,
       visualEvents: r.visualEvents || [],
-      deckCount: r.deck.length, winnerId: r.winnerId, history: r.history,
+      deckCount: r.deck.length, winnerId: r.winnerId, clock: matchClock.clock(r), history: r.history,
       paused: false,
       pendingAction: a ? {
         id: a.id, type: a.type, actorId: a.actorId, targetId: a.targetId || null,
@@ -330,7 +331,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
       const lastWinner = r.winnerId;
       r.current = Math.max(0, r.players.findIndex(q => q.id === lastWinner));
       r.visualEvents = [];
-      r.round++; r.turn = 1; r.history = []; r.sequence = 0; r.winnerId = null; r.pending = null;
+      r.round++; matchClock.begin(r); r.turn = 1; r.history = []; r.sequence = 0; r.winnerId = null; r.pending = null;
       r.players.forEach(q => { q.cards = []; q.coins = 2; q.drafted = false; q.eliminatedAt = null; });
       if (r.players.length === 2) {
         r.deck = shuffle(roles(r)); r.players.forEach(q => q.cards.push(card(r.deck.pop())));

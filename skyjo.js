@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { randomUUID, randomBytes, randomInt } = require('node:crypto');
 const { normalizeSkin } = require('./skins');
 const need = (condition, message) => { if (!condition) throw Error(message); };
@@ -20,7 +21,7 @@ function addPlayer(room, name) {
   return player;
 }
 function log(room, text) {
-  room.history = [...room.history, { id:++room.seq, text }].slice(-60);
+  room.history = [...room.history, matchClock.record(room,{ id:++room.seq, text })].slice(-60);
 }
 function beginRound(room) {
   room.deck = shuffle(Array.from({length:15}, (_, i) => i - 2)
@@ -99,7 +100,7 @@ function command(room, player, event, data = {}) {
     need(room.hostId === player.id && room.phase === 'waiting', 'Seul l’hôte lance la partie.');
     need(room.players.length >= 2 && room.players.length <= 8 && room.players.every(p => p.ready && p.connected), 'Il faut 2 à 8 joueurs prêts et connectés.');
     room.players.forEach(p => { p.scores = []; p.total = 0; });
-    room.round = 0;
+    room.round = 0; room.history=[]; matchClock.begin(room);
     room.previousCloser = null;
     beginRound(room);
     return;
@@ -115,6 +116,7 @@ function command(room, player, event, data = {}) {
     const card = player.grid[data.index];
     need(Number.isInteger(data.index) && card && !card.open, 'Choisissez une carte cachée.');
     card.open = true;
+    log(room, player.name+' révèle '+card.value+'.');
     if (room.players.every(p => p.grid.filter(c => c?.open).length === 2)) {
       room.current = room.previousCloser
         ? Math.max(0, room.players.findIndex(p => p.id === room.previousCloser))
@@ -182,7 +184,7 @@ function snapshot(room, player) {
   return {myId:player.id, held:room.players[room.current]?.id === player.id ? room.held : null,
     room:{code:room.code,hostId:room.hostId,phase:room.phase,stage:room.stage,revision:room.revision,
       round:room.round,activeId:room.players[room.current]?.id,closer:room.closer,source:room.source,
-      deckCount:room.deck.length,discard:room.discard.at(-1) ?? null,history:room.history,
+      deckCount:room.deck.length,discard:room.discard.at(-1) ?? null,clock:matchClock.clock(room),history:room.history,
       players:room.players.map(p => ({id:p.id,name:p.name,skin:normalizeSkin(p.skin),connected:p.connected && p.awaySince == null,
         ready:p.ready,total:p.total,scores:p.scores,visibleTotal:sum(p),
         grid:p.grid.map(c => c ? {open:c.open,value:c.open ? c.value : null} : null)}))}};

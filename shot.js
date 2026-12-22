@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { randomInt, randomUUID, randomBytes } = require('node:crypto');
 const { present } = require('./room-disconnect');
 const { attachSecretGame } = require('./secret-room');
@@ -98,6 +99,10 @@ function addPlayer(room, name) {
   room.hostId ||= player.id;
   return player;
 }
+function log(room,text) {
+  room.history.push(matchClock.record(room,{id:++room.seq,text}));
+  if(room.history.length>100) room.history.shift();
+}
 function deal(room) {
   const available = room.players.filter(present);
   need(available.length >= 2, 'Deux joueurs présents sont nécessaires.');
@@ -105,9 +110,14 @@ function deal(room) {
   room.reader = readers[randomInt(readers.length)].id;
   if (!room.deck.length) room.deck = [...questions];
   room.question = room.deck.splice(randomInt(room.deck.length), 1)[0];
+  if (room.phase === 'waiting') {
+    room.history=[]; room.seq=0; room.round=0;
+    matchClock.begin(room);
+  }
   room.round++;
   room.stage = 'pick';
   room.phase = 'playing';
+  log(room,'Tour '+room.round+' · '+available.find(p=>p.id===room.reader).name+' reçoit la question.');
   room.target = null;
   room.votes = {};
 }
@@ -126,23 +136,23 @@ function command(room, player, event, data) {
   if (event === 'finish' && host) return finish(room);
   if (event === 'pick' && room.stage === 'pick' && player.id === room.reader) {
     need(room.players.some(p => present(p) && p.id === data.id && p !== player), 'Choisissez un autre joueur présent.');
-    room.target=data.id; room.stage='choice'; return;
+    log(room,player.name+' désigne '+room.players.find(p=>p.id===data.id).name+'.'); room.target=data.id; room.stage='choice'; return;
   }
   if (event === 'vote' && room.stage === 'choice') {
     need(player.id !== room.reader, 'Le lecteur ne participe pas à la révélation.');
     need(typeof data.drink === 'boolean' && !(player.id in room.votes), 'Votre choix est déjà enregistré.');
     room.votes[player.id]=data.drink;
-    if (room.players.every(p => p.id === room.reader || room.votes[p.id] === true)) room.stage='public';
+    if (room.players.every(p => p.id === room.reader || room.votes[p.id] === true)) {room.stage='public'; log(room,'La question est révélée au groupe.');} else log(room,'Une réponse a été enregistrée.');
     return;
   }
   throw Error('Action indisponible.');
 }
-function finish(room) {room.phase='finished';room.stage=null;room.question=null;room.votes={};}
+function finish(room) {room.phase='finished';log(room,'Fin de la partie.');room.stage=null;room.question=null;room.votes={};}
 function advanceAbsent() {return false;} // The host can always skip a card.
 function snapshot(r,p) {
   const mayRead = r.phase==='playing' && (p.id===r.reader || r.stage==='public' || (p.id===r.target && r.votes[p.id]===true));
   return {myId:p.id, question:mayRead?r.question:null, choice:r.votes[p.id]??null,
-    room:{code:r.code,hostId:r.hostId,revision:r.revision,phase:r.phase,stage:r.stage,round:r.round,reader:r.reader,target:r.target,
+    room:{clock:matchClock.clock(r),history:r.history??[],code:r.code,hostId:r.hostId,revision:r.revision,phase:r.phase,stage:r.stage,round:r.round,reader:r.reader,target:r.target,
       answers:Object.keys(r.votes).length,eligibleVoters:r.players.filter(q=>q.id!==r.reader).length,players:r.players.map(q=>({id:q.id,name:q.name,skin:q.skin,connected:present(q),ready:q.ready}))}};
 }
 function attachShot(io,graceMs) {

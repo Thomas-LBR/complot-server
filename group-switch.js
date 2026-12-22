@@ -114,6 +114,7 @@ function attachGroupSwitch(io, games) {
         });
 
         // Close the old lobby to new joins while existing sessions can still follow the group.
+        source.cancelDeadline?.(room);
         room.phase = 'finished';
         if (persistent) source.rooms.delete(room.code);
         target.rooms.set(code, nextRoom);

@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const {randomInt,randomBytes,randomUUID}=require('crypto');
@@ -10,7 +11,7 @@ const has=(p,type)=>p.equipment.some(c=>c.type===type);
 const active=r=>byId(r,r.activeId);
 const isBang=(p,c)=>c.type==='bang'||(p.character?.name==='Calamity Janet'&&c.type==='missed');
 const isMissed=(p,c)=>c.type==='missed'||(p.character?.name==='Calamity Janet'&&c.type==='bang');
-function log(r,text,kind='info',actorId=null,targetId=null){r.history.push({id:++r.sequence,text,kind,actorId,targetId});r.history=r.history.slice(-100);}
+function log(r,text,kind='info',actorId=null,targetId=null){r.history.push(matchClock.record(r,{id:++r.sequence,text,kind,actorId,targetId}));r.history=r.history.slice(-100);}
 // Public presentation events only: never include hands, draw identities or roles.
 function visual(r,kind,actorId=null,targetId=null,cardType=null,count=1){
  r.visuals ||= [];r.visualSequence ||= 0;
@@ -27,7 +28,7 @@ function createRoom(code){return {code,phase:'waiting',players:[],hostId:null,ac
 function addPlayer(r,name){const p={id:randomUUID(),token:randomBytes(24).toString('hex'),name,connected:true,ready:!r.players.length,alive:true,hp:0,maxHp:0,hand:[],equipment:[],character:null,role:null};r.players.push(p);if(!r.hostId)r.hostId=p.id;return p;}
 function start(r){need(r.players.length>=4&&r.players.length<=7,'Bang! se joue de 4 à 7 joueurs.');need(r.players.every(p=>p.connected&&p.ready),'Tous les joueurs doivent être connectés et prêts.');
  const n=r.players.length,roles=['Shérif','Renégat','Hors-la-loi','Hors-la-loi'];if(n>=5)roles.push('Adjoint');if(n>=6)roles.push('Hors-la-loi');if(n===7)roles.push('Adjoint');shuffle(roles);const chars=shuffle([...CHARACTERS]);
- r.gameId=randomUUID();r.visuals=[];r.visualSequence=0;r.phase='playing';r.deck=shuffle(makeDeck());r.discard=[];r.held=[];r.queue=[];r.pending=null;r.history=[];r.sequence=0;r.winner=null;r.turn=0;
+ r.gameId=randomUUID();r.visuals=[];r.visualSequence=0;r.phase='playing';matchClock.begin(r);r.deck=shuffle(makeDeck());r.discard=[];r.held=[];r.queue=[];r.pending=null;r.history=[];r.sequence=0;r.winner=null;r.turn=0;
  for(const p of r.players){p.role=roles.pop();p.character=chars.pop();p.maxHp=p.character.hp+Number(p.role==='Shérif');p.hp=p.maxHp;p.alive=true;p.hand=[];p.equipment=[];draw(r,p,p.hp);}
  r.activeId=r.players.find(p=>p.role==='Shérif').id;begin(r);
 }
@@ -108,7 +109,7 @@ function command(r,p,event,d={}){
  else throw new Error('Action inconnue.');
 }
 function snapshot(r,p){const a=r.pending;let pending=null;if(a){pending={type:a.type,kind:a.kind,targetId:a.targetId,actorId:a.actorId,remaining:a.remaining,needed:a.type==='dying'?1-byId(r,a.targetId).hp:undefined,barrelUsed:a.barrelUsed};if(['market','check'].includes(a.type)||(a.type==='kit'&&a.targetId===p.id))pending.cards=a.cards;if(a.type==='check')pending.kind=a.context.kind;}
- return {myId:p.id,hand:p.hand,role:p.role,room:{code:r.code,hostId:r.hostId,phase:r.phase,stage:r.stage,activeId:r.activeId,turn:r.turn,bangs:r.bangs||0,paused:false,winner:r.winner,gameId:r.gameId,visuals:r.visuals||[],deckCount:r.deck.length,discardTop:r.discard.at(-1)||null,pending,history:r.history,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),connected:present(q),ready:q.ready,alive:q.alive,hp:q.hp,maxHp:q.maxHp,character:q.character,handCount:q.hand.length,equipment:q.equipment,range:range(q),distance:q.id===p.id?0:distance(r,p,q),role:q.role==='Shérif'||!q.alive||r.phase==='finished'?q.role:null}))}};
+ return {myId:p.id,hand:p.hand,role:p.role,room:{code:r.code,hostId:r.hostId,phase:r.phase,stage:r.stage,activeId:r.activeId,turn:r.turn,bangs:r.bangs||0,paused:false,winner:r.winner,gameId:r.gameId,visuals:r.visuals||[],deckCount:r.deck.length,discardTop:r.discard.at(-1)||null,pending,clock:matchClock.clock(r),history:r.history,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),connected:present(q),ready:q.ready,alive:q.alive,hp:q.hp,maxHp:q.maxHp,character:q.character,handCount:q.hand.length,equipment:q.equipment,range:range(q),distance:q.id===p.id?0:distance(r,p,q),role:q.role==='Shérif'||!q.alive||r.phase==='finished'?q.role:null}))}};
 }
 function leave(r,p){p.connected=false;if(r.phase==='waiting'||r.phase==='finished'){r.players=r.players.filter(q=>q!==p);}else if(p.alive){
  const a=r.pending;if(a?.type==='attack'&&a.kind==='duel'&&a.actorId===p.id)r.pending=null;if(a?.targetId===p.id){if(a.type==='kit'||a.type==='check')r.discard.push(...a.cards);if(a.type==='market'){a.order=a.order.filter(id=>id!==p.id&&byId(r,id)?.alive);if(a.order.length)a.targetId=a.order[0];else{r.discard.push(...a.cards);r.pending=null;}}else r.pending=null;}

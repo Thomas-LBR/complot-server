@@ -1,3 +1,4 @@
+const matchClock = require('./match-clock');
 const { createDisconnectHandler, present } = require('./room-disconnect');
 const {normalizeSkin,changeSkin}=require('./skins');
 const { randomInt, randomBytes, randomUUID } = require('crypto');
@@ -7,14 +8,14 @@ const need = (ok, message) => { if (!ok) throw Error(message); };
 function shuffle(a) { for(let i=a.length-1;i>0;i--){const j=randomInt(i+1);[a[i],a[j]]=[a[j],a[i]];}return a; }
 function createRoom(code) { return {code,players:[],hostId:null,phase:'waiting',mode:'evolution',firstId:null,round:0,cuts:0,limit:0,activeId:null,forcedId:null,colors:[],revealed:[],protected:[],pending:null,lastType:null,history:[],sequence:0,winner:null,reason:''}; }
 function addPlayer(r,name) { const p={id:randomUUID(),token:randomBytes(24).toString('hex'),name,ready:!r.players.length,connected:true,role:null,cards:[]};r.players.push(p);r.hostId ||= p.id;return p; }
-function log(r,text){r.history.push({id:++r.sequence,text});if(r.history.length>120)r.history.shift();}
+function log(r,text){r.history.push(matchClock.record(r,{id:++r.sequence,text}));if(r.history.length>120)r.history.shift();}
 function finish(r,winner,reason){r.phase='finished';r.winner=winner;r.reason=reason;r.pending=null;log(r,reason);}
 function count(r,type){return r.revealed.filter(c=>c.type===type).length;}
 function explodes(r,color){return !r.protected.includes(color)&&count(r,color)>=(r.mode==='evolution'&&color==='green'?3:4);}
 function deal(r,cards){shuffle(cards);const n=cards.length/r.players.length;need(Number.isInteger(n),'Distribution impossible.');for(const p of r.players)p.cards=cards.splice(0,n).map(c=>({id:randomUUID(),type:c.type}));}
 function start(r,p){need(p.id===r.hostId,'Seul l’hôte lance la partie.');need(r.phase==='waiting'||r.phase==='finished','Partie déjà commencée.');need(r.players.length>=4&&r.players.length<=6,'Il faut 4 à 6 joueurs.');need(r.players.every(q=>q.ready&&q.connected),'Tous les joueurs doivent être prêts et connectés.');
  const n=r.players.length,roles=shuffle([...Array(n===6?4:3).fill('Sherlock'),'Moriarty','Moriarty']);
- r.colors=shuffle([...COLORS]).slice(0,n);r.revealed=[];r.protected=[];r.pending=null;r.lastType=null;r.forcedId=null;r.history=[];r.sequence=0;r.round=1;r.cuts=0;r.limit=n;r.winner=null;r.reason='';r.phase='playing';
+ r.colors=shuffle([...COLORS]).slice(0,n);r.revealed=[];r.protected=[];r.pending=null;r.lastType=null;r.forcedId=null;r.history=[];r.sequence=0;r.round=1;r.cuts=0;r.limit=n;r.winner=null;r.reason='';r.phase='playing';matchClock.begin(r);
  r.players.forEach(q=>q.role=roles.pop());const bombs=shuffle(r.colors.flatMap(type=>Array.from({length:5},()=>({type}))));bombs.splice(0,n);deal(r,[...bombs,...Array.from({length:n},()=>({type:'safe'}))]);r.activeId=r.players.some(q=>q.id===r.firstId)?r.firstId:r.hostId;log(r,'Manche 1 : chacun reçoit 5 câbles.');
 }
 function advance(r){if(r.phase!=='playing'||r.pending)return;
@@ -45,7 +46,7 @@ function command(r,p,event,d={}) {
  }
  advance(r);
 }
-function snapshot(r,p){return {myId:p.id,role:p.role,composition:['safe',...COLORS].map(type=>({type,count:p.cards.filter(c=>c.type===type).length})).filter(c=>c.count),room:{code:r.code,hostId:r.hostId,phase:r.phase,mode:r.mode,firstId:r.firstId,round:r.round,cuts:r.cuts,limit:r.limit,activeId:r.activeId,forcedId:r.forcedId,colors:r.colors,revealed:r.revealed,protected:r.protected,pending:r.pending,history:r.history,winner:r.winner,reason:r.reason,paused:false,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),ready:q.ready,connected:present(q),role:r.phase==='finished'?q.role:null,cards:q.cards.map(c=>({id:c.id}))}))}};}
+function snapshot(r,p){return {myId:p.id,role:p.role,composition:['safe',...COLORS].map(type=>({type,count:p.cards.filter(c=>c.type===type).length})).filter(c=>c.count),room:{code:r.code,hostId:r.hostId,phase:r.phase,mode:r.mode,firstId:r.firstId,round:r.round,cuts:r.cuts,limit:r.limit,activeId:r.activeId,forcedId:r.forcedId,colors:r.colors,revealed:r.revealed,protected:r.protected,pending:r.pending,clock:matchClock.clock(r),history:r.history,winner:r.winner,reason:r.reason,paused:false,players:r.players.map(q=>({id:q.id,name:q.name,skin:normalizeSkin(q.skin),ready:q.ready,connected:present(q),role:r.phase==='finished'?q.role:null,cards:q.cards.map(c=>({id:c.id}))}))}};}
 function leave(r,p){if(r.phase==='playing')finish(r,null,p.name+' a quitté : la partie est interrompue, sans vainqueur.');r.players=r.players.filter(q=>q!==p);if(r.hostId===p.id)r.hostId=r.players.find(q=>q.connected)?.id||r.players[0]?.id||null;}
 function advanceAbsent(r, away) {
   if (r.phase !== 'playing') return false;
