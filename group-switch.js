@@ -2,7 +2,7 @@ const { randomBytes } = require('node:crypto');
 const { normalizeSkin } = require('./skins');
 
 const capacity = {
-  salon: 20, signal: 8, tarot: 4, president: 8, skyjo: 8, complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
+  salon: 20, belote: 4, french: 5, poker: 10, signal: 8, tarot: 4, president: 8, skyjo: 8, complot: 8, bang: 7, timebomb: 6, chateau: 5, codenames: 12, undercover: 20, shot: 20,
 };
 
 function attachGroupSwitch(io, games) {
@@ -103,7 +103,9 @@ function attachGroupSwitch(io, games) {
         }
         // Add the host first so the game's normal lobby setup assigns the correct host.
         // Complot and BANG! retain abandoned seats. Only temporary absences keep a session.
-        const members = [player, ...room.players.filter(p => p !== player && source.sessions.has(p.token))];
+        const others = room.players.filter(p => p !== player && source.sessions.has(p.token));
+        if (room.players.some(p=>p.lobbySeat!=null)) others.sort((a,b)=>a.lobbySeat-b.lobbySeat);
+        const members = [player, ...others];
         const moves = members.map(previous => {
           const next = target.addPlayer(nextRoom, previous.name ?? previous.username);
           next.skin = normalizeSkin(previous.skin);
