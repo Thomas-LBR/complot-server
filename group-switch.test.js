@@ -104,7 +104,7 @@ test('the host can move the group from a lobby or finished game, including offli
   assert.equal(playerState.room.players.find(p => p.id === playerState.myId).username, 'Sam');
 });
 
-const tables = ['tarot','president','skyjo','complot','bang','timebomb','chateau','codenames','undercover','shot'];
+const tables = ['signal','tarot','president','skyjo','complot','bang','timebomb','chateau','codenames','undercover','shot'];
 for (const game of [...tables,'duel']) {
   test(game+' · seul l’hôte peut interrompre et ramener le groupe au salon', {timeout:8000}, async t => {
     const id = game === 'duel' ? 'complot' : game;

@@ -21,6 +21,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   const codenames = require('./codenames').attachCodenames(io, reconnectGraceMs);
   const salon = require('./salon').attachSalon(io, reconnectGraceMs);
   const president = require('./president').attachPresident(io, reconnectGraceMs);
+  const signal = require('./signal').attachSignal(io, reconnectGraceMs);
   const tarot = require('./tarot').attachTarot(io, reconnectGraceMs);
   const skyjo = require('./skyjo').attachSkyjo(io, reconnectGraceMs);
   const shot = require('./shot').attachShot(io, reconnectGraceMs);
@@ -449,7 +450,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
     });
   });
   const gameAdapters = { complot: { rooms, sessions, createRoom, addPlayer } };
-  for (const [id, adapter] of Object.entries({ bang, timebomb, chateau, codenames, shot, undercover, skyjo, president, tarot, salon })) {
+  for (const [id, adapter] of Object.entries({ bang, timebomb, chateau, codenames, shot, undercover, skyjo, president, tarot, signal, salon })) {
     const { createRoom, addPlayer } = require('./' + id);
     gameAdapters[id] = { ...adapter, createRoom, addPlayer };
   }
@@ -467,7 +468,7 @@ function createGameServer({ reconnectGraceMs } = {}) {
   }, 60000);
   cleanup.unref();
   server.on('close', () => clearInterval(cleanup));
-  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, shot, skyjo, president, tarot, salon, close: () => new Promise(resolve => io.close(resolve)) };
+  return { server, io, rooms, bang, timebomb, chateau, codenames, undercover, shot, skyjo, president, tarot, signal, salon, close: () => new Promise(resolve => io.close(resolve)) };
 }
 
 if (require.main === module) {
