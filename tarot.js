@@ -9,7 +9,7 @@ const need = (condition, message) => { if (!condition) throw Error(message); };
 
 function createRoom(code) {
   return {code, players:[], hostId:null, revision:0, phase:'waiting', stage:null,
-    round:0, size:0, dealer:null, current:null, trick:[], lastTrick:null,
+    deadline:null, resolution:null, results:[], round:0, size:0, dealer:null, current:null, trick:[], lastTrick:null,
     winners:[], history:[], seq:0, interruption:null};
 }
 function addPlayer(room, name) {
@@ -53,22 +53,21 @@ function forbiddenBid(room) {
   return remaining >= 0 ? remaining : null;
 }
 function score(room) {
-  room.stage = 'scores';
-  room.current = null;
+  // Score once, as the last card lands. The table stays visible until the deadline.
   for (const p of room.players) {
     p.loss = Math.min(p.lives, Math.abs(p.bid - p.won));
     p.lives -= p.loss;
   }
-  log(room, room.players.map(p => p.name+' −'+p.loss+' ('+p.lives+')').join(' · '));
+  room.results.push({round:room.round, players:room.players.map(({id,name,bid,won,loss,lives})=>({id,name,bid,won,loss,lives}))});
+  log(room, 'Donne '+room.round+' · '+room.players.map(p => p.name+' '+p.won+'/'+p.bid+' '+(p.loss?'−'+p.loss:'✓')+' ('+p.lives+' ♥)').join(' · '));
   if (room.players.some(p => p.lives === 0)) {
-    room.phase = 'finished';
     const high = Math.max(...room.players.map(p => p.lives));
     room.winners = room.players.filter(p => p.lives === high).map(p => p.id);
   }
 }
 function play(room, player, card, value) {
   player.hand.splice(player.hand.indexOf(card),1);
-  room.trick.push({id:player.id, card, value});
+  room.trick.push({id:player.id, card, value, playedAt:Date.now()});
   log(room, player.name+' joue '+(card === EXCUSE ? 'l’Excuse à '+value : card)+'.');
   if (room.trick.length < room.players.length) {
     room.current = next(room, player.id);
@@ -78,10 +77,36 @@ function play(room, player, card, value) {
   const winner = room.players.find(p => p.id === best.id);
   winner.won++;
   room.lastTrick = {winner:winner.id, cards:room.trick};
-  room.trick = [];
-  room.current = winner.id;
+  const last = player.hand.length === 0;
+  const startedAt = Date.now();
+  room.current = null;
+  room.stage = 'resolution';
+  room.deadline = startedAt + (last ? 4200 : 2800);
+  room.resolution = {winner:winner.id, last, startedAt, collectAt:room.deadline-540};
   log(room, winner.name+' remporte le pli avec '+best.value+'.');
-  if (!player.hand.length) score(room);
+  if (last) score(room);
+}
+
+// The shared deadline scheduler also checks this on commands and reconnects.
+function expire(room, now=Date.now()) {
+  if (room.phase !== 'playing' || room.stage !== 'resolution' ||
+      !room.resolution || !room.deadline || now < room.deadline) return false;
+  const {winner,last}=room.resolution;
+  room.resolution=null;
+  room.deadline=null;
+  room.trick=[];
+  room.revision++;
+  if (!last) {
+    room.current=winner;
+    room.stage='play';
+    log(room,'Nouveau pli · '+room.players.find(p=>p.id===winner).name+' commence.');
+  } else if (room.winners.length) {
+    room.phase='finished';
+    room.stage='scores';
+    const names=room.players.filter(p=>room.winners.includes(p.id)).map(p=>p.name);
+    log(room,'Victoire · '+names.join(' et '));
+  } else deal(room);
+  return true;
 }
 function command(room, player, event, data={}) {
   if (event === 'ready') {
@@ -89,7 +114,7 @@ function command(room, player, event, data={}) {
     player.ready = !player.ready;
     return;
   }
-  if (['start','nextDeal','rematch'].includes(event)) {
+  if (['start','rematch'].includes(event)) {
     need(room.hostId === player.id, 'Action réservée à l’hôte.');
     if (event === 'rematch') {
       need(room.phase === 'finished', 'Partie en cours.');
@@ -98,17 +123,14 @@ function command(room, player, event, data={}) {
       for (const p of players) Object.assign(p, {ready:false, lives:14, bid:null, won:0, loss:0, hand:[], revealed:false});
       return;
     }
-    if (event === 'start') {
-      need(room.phase === 'waiting' && room.players.length >= 2 && room.players.length <= 4 &&
+    need(room.phase === 'waiting' && room.players.length >= 2 && room.players.length <= 4 &&
         room.players.every(p => p.ready && present(p)), 'Il faut 2 à 4 joueurs prêts et connectés.');
-      room.phase = 'playing';
-      matchClock.begin(room);
-    } else {
-      need(room.phase === 'playing' && room.stage === 'scores', 'Donne suivante indisponible.');
-    }
+    room.phase = 'playing';
+    matchClock.begin(room);
     return deal(room);
   }
 
+  need(room.stage !== 'resolution', 'Le pli est en cours de ramassage.');
   need(room.phase === 'playing' && room.current === player.id, 'Ce n’est pas ton tour.');
   if (event === 'bid') {
     need(room.stage === 'bid' && Number.isInteger(data.bid) && data.bid >= 0 && data.bid <= room.size, 'Annonce invalide.');
@@ -138,6 +160,9 @@ function finish(room, winner, reason) {
   room.phase = 'finished';
   room.stage = null;
   room.current = null;
+  room.deadline=null;
+  room.resolution=null;
+  room.winners=[];
   room.interruption = reason || 'Partie interrompue.';
   log(room, room.interruption);
 }
@@ -155,9 +180,9 @@ function advanceAbsent(room, away) {
 }
 function snapshot(room, player) {
   const {code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption} = room;
-  const blind = size === 1 && phase === 'playing' && stage !== 'scores';
+  const blind = size === 1 && phase === 'playing' && stage !== 'resolution';
   return {myId:player.id, hand:blind && !player.revealed ? [] : [...player.hand],
-    room:{clock:matchClock.clock(room),code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption,
+    room:{clock:matchClock.clock(room),resolution:room.resolution,deadline:room.deadline,results:room.results,code,hostId,revision,phase,stage,round,size,dealer,current,trick,lastTrick,winners,history,interruption,
       forbidden:forbiddenBid(room),
       players:room.players.map(p => ({
         id:p.id, name:p.name, skin:normalizeSkin(p.skin), ready:p.ready, connected:present(p),
@@ -167,7 +192,7 @@ function snapshot(room, player) {
 }
 function attachTarot(io, graceMs) {
   return attachSecretGame(io, graceMs, {
-    namespace:'/tarot', maxPlayers:4, createRoom, addPlayer, command, snapshot, advanceAbsent, finish,
+    namespace:'/tarot', maxPlayers:4, createRoom, addPlayer, command, snapshot, advanceAbsent, finish, expire,
   });
 }
-module.exports = {createRoom, addPlayer, command, snapshot, advanceAbsent, attachTarot};
+module.exports = {createRoom, addPlayer, command, snapshot, advanceAbsent, attachTarot, expire};

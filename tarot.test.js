@@ -4,7 +4,7 @@ const {once} = require('node:events');
 const {setTimeout:wait} = require('node:timers/promises');
 const {io} = require('socket.io-client');
 const {createGameServer} = require('./server');
-const {createRoom, addPlayer, command, snapshot, advanceAbsent} = require('./tarot');
+const {createRoom, addPlayer, command, snapshot, advanceAbsent, expire} = require('./tarot');
 
 function lobby(n=4) {
   const r = createRoom('TAROT');
@@ -23,7 +23,8 @@ test('Les cinq donnes de référence, interdictions du donneur, cartes sur le fr
     [[0,0,1,1], [[12,4,22,17]], [13,13,12,9]],
   ];
   for (const [i,[bids,tricks,lives]] of examples.entries()) {
-    command(r,r.players[0],i ? 'nextDeal' : 'start');
+    if (!i) command(r,r.players[0],'start');
+    assert.equal(r.stage,'bid');
     assert.equal(r.dealer,r.players[(i+3)%4].id);
     assert.equal(r.size,5-i);
     assert.equal(new Set(r.players.flatMap(p=>p.hand)).size,4*r.size);
@@ -56,12 +57,24 @@ test('Les cinq donnes de référence, interdictions du donneur, cartes sur le fr
         }
         command(r,p,'play',card===22 ? {card,value:22} : {card});
       }
-      assert.deepEqual(r.lastTrick.cards.map(c=>c.card),trick);
+      assert.equal(r.stage,'resolution');
+      assert.deepEqual(r.trick.map(c=>c.card),trick);
+      assert.equal(r.current,null);
+      const winner=r.lastTrick.winner;
+      const last=r.resolution.last;
+      assert.equal(r.deadline-r.resolution.startedAt,last?4200:2800);
+      assert.throws(()=>command(r,r.players[0],'nextDeal'));
+      assert.throws(()=>command(r,r.players[0],'play',{card:1}));
+      assert.equal(expire(r,r.deadline-1),false);
+      assert.equal(expire(r,r.deadline),true);
+      assert.equal(expire(r,Infinity),false);
+      if(!last)assert.equal(r.current,winner);
     }
-    assert.equal(r.stage,'scores');
+    assert.equal(r.results.length,i+1);
+    assert.equal(r.stage,'bid');
     assert.deepEqual(r.players.map(p=>p.lives),lives);
   }
-  command(r,r.players[0],'nextDeal');
+  assert.throws(()=>command(r,r.players[0],'nextDeal'));
   assert.equal(r.size,5);
   assert.equal(r.dealer,r.players[0].id);
 });
@@ -99,7 +112,8 @@ test('Excuse basse, perte plafonnée à zéro, décompte simultané, victoire pa
   command(r,a,'play',{card:22,value:0});
   command(r,b,'play',{card:1});
   command(r,c,'play',{card:2});
-  while (r.stage==='play') {
+  while (r.phase==='playing') {
+    if(r.stage==='resolution'){expire(r,r.deadline);continue;}
     const p=current(r);
     command(r,p,'play',{card:p.hand[0]});
   }
@@ -116,10 +130,11 @@ for (const n of [2,3,4]) test('Partie complète et remplacement des absents à '
   const r=lobby(n), a=r.players[0];
   command(r,a,'start');
   for(let i=0;i<1500 && r.phase==='playing';i++){
-    if(r.stage==='scores'){
+    if(r.stage==='resolution'){
+      if(r.resolution.last)
       assert.equal(r.players.reduce((sum,p)=>sum+p.won,0),r.size);
       assert.throws(()=>command(r,r.players[1],'nextDeal'));
-      command(r,a,'nextDeal');
+      assert.ok(expire(r,r.deadline));
     } else assert.equal(advanceAbsent(r,()=>true),true);
   }
   assert.equal(r.phase,'finished');
@@ -159,8 +174,9 @@ test('Socket.IO · salon, partie, révision obsolète, reconnexion à une carte 
   await act(a,'bid',{bid:0},rev);
   assert.match(await act(b,'bid',{bid:0},rev,'errorMessage'),/changé/);
   assert.equal(r.players[1].bid,null);
-  r.round=4; r.stage='scores';
-  await act(a,'nextDeal',{},r.revision);
+  r.round=4; r.stage='resolution';r.current=null;
+  r.deadline=Date.now()-1;r.resolution={winner:r.players[0].id,last:true};
+  await act(a,'sync',{},r.revision);
   b.disconnect();
   const back=await open('tarot',guest.token);
   assert.deepEqual(back.first.hand,[]);
@@ -173,7 +189,19 @@ test('Socket.IO · salon, partie, révision obsolète, reconnexion à une carte 
     const state=await act(socket,'reveal',{},r.revision);
     if(state.hand[0]===22) await act(socket,'play',{card:22,value:22},r.revision);
   }
-  assert.equal(r.phase,'finished');
+  assert.equal(r.stage,'resolution');
+  const end=r.deadline;
+  const before=r.players.map(p=>p.lives);
+  back.disconnect();
+  const during=await open('tarot',guest.token);
+  assert.equal(during.first.room.deadline,end);
+  assert.equal(during.first.room.trick.length,2);
+  assert.equal(during.first.room.results.length,1);
+  assert.match(await act(during,'bid',{bid:0},r.revision,'errorMessage'),/ramassage/);
+  const [final]=await once(during,'state');
+  assert.equal(final.room.phase,'finished');
+  assert.deepEqual(r.players.map(p=>p.lives),before);
+  assert.equal(r.results.length,1);
   assert.ok((await a.emitWithAck('switchGame',{game:'salon',code})).ok);
   assert.deepEqual(app.salon.rooms.get(code).players.map(p=>p.name),['Alice','Bob']);
 });

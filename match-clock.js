@@ -16,7 +16,7 @@ function clock(room, now = Date.now()) {
     Object.assign(c,{round:room.round, roundStartedAt:now, roundEndedAt:null, endedAt:null});
   }
   if (room.phase === 'finished') c.endedAt ??= now;
-  if (room.stage === 'scores' || c.endedAt != null) c.roundEndedAt ??= now;
+  if (room.stage === 'scores' || room.resolution?.last || c.endedAt != null) c.roundEndedAt ??= now;
   return {...c, serverNow:now};
 }
 function record(room, event) {
