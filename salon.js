@@ -13,13 +13,19 @@ function addPlayer(room, name) {
 }
 function snapshot(room, player) {
   const { code, hostId, revision, phase } = room;
-  return { myId: player.id, room: { code, hostId, phase, revision,
+  return { myId: player.id, room: { code, hostId, phase, revision, preview:room.preview,
     players: room.players.map(p => ({ id:p.id, name:p.name, connected:present(p), skin:normalizeSkin(p.skin) })) } };
 }
 function attachSalon(io, graceMs) {
   return require('./secret-room').attachSecretGame(io, graceMs, {
     namespace:'/salon', createRoom, addPlayer, snapshot, advanceAbsent: () => false,
-    command() { throw Error('Sélectionnez un jeu dans le catalogue.'); },
+    command(room,player,event,data) {
+      if(event!=='preview'||room.hostId!==player.id||typeof data.game!=='string'||
+         data.game==='salon'||!Object.hasOwn(require('./group-switch').capacity,data.game)) {
+        throw Error('Seul l’hôte peut sélectionner un jeu du catalogue.');
+      }
+      room.preview=data.game;
+    },
   });
 }
 module.exports = { createRoom, addPlayer, attachSalon };

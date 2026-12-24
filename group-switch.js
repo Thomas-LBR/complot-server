@@ -148,4 +148,4 @@ function attachGroupSwitch(io, games) {
   }
 }
 
-module.exports = { attachGroupSwitch };
+module.exports = { attachGroupSwitch, capacity };
